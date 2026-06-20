@@ -1,0 +1,17 @@
+{
+  "port": 5180,
+  "host": "127.0.0.1",
+  "comfy": {
+    "mode": "managed",
+    "command": "C:\\Users\\Who\\AppData\\Local\\Programs\\@comfyorgcomfyui-electron\\ComfyUI.exe",
+    "args": [],
+    "cwd": "D:\\comfy",
+    "port": 8000,
+    "detached": true,
+    "priority": "belownormal",
+    "startupTimeoutMs": 90000,
+    "idleShutdownDelayMs": 120000
+  },
+  "health": { "intervalMs": 5000, "failLimit": 3 },
+  "limits": { "promptTimeoutMs": 1200000 }
+}

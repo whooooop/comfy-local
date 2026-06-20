@@ -1,0 +1,5 @@
+node_modules/
+.runtime/
+outputs/
+*.log
+.DS_Store

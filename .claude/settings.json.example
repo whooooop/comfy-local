@@ -1,0 +1,18 @@
+// Rename to settings.json to reduce permission prompts when operating the station.
+// Allows localhost API calls (curl), the dev/start scripts, and read/write of recipes.
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl:*)",
+      "Bash(npm run dev)",
+      "Bash(npm run start)",
+      "Bash(npm run typecheck)",
+      "Read(processes/**)",
+      "Read(workflows/**)",
+      "Write(processes/**)",
+      "Write(workflows/**)",
+      "Edit(processes/**)",
+      "Edit(workflows/**)"
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "workflow.api.json",
+  "description": "SDXL text-to-image on a single checkpoint (core ComfyUI nodes only). One image from a text prompt at 1024x1024. Good for realistic and stylized scenes, objects, backgrounds.",
+  "tags": ["text2img", "txt2img", "sdxl", "image", "картинка", "из текста", "generate"],
+  "inputs": ["prompt", "negative", "seed", "width", "height", "steps", "cfg", "checkpoint"],
+  "models": ["juggernautXL_ragnarokBy.safetensors"]
+}

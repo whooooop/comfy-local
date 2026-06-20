@@ -1,0 +1,46 @@
+{
+  "id": "txt2img-sdxl",
+  "title": "SDXL text-to-image",
+  "description": "Одна картинка из текстового промпта на SDXL (Juggernaut XL). Реалистичные и стилизованные сцены, объекты, фоны. Core-ноды ComfyUI, без кастомных пакетов.",
+  "tags": ["image", "text2img", "txt2img", "sdxl", "картинка", "из текста", "сгенерируй"],
+  "scope": "global",
+  "output": "image",
+  "requiresComfy": true,
+  "params": {
+    "prompt": { "type": "string", "required": true, "describe": "что нарисовать" },
+    "negative": { "type": "string", "default": "lowres, blurry, watermark, text" },
+    "seed": { "type": "integer", "default": null, "describe": "null = случайный" },
+    "width": { "type": "integer", "default": 1024, "min": 512, "max": 2048 },
+    "height": { "type": "integer", "default": 1024, "min": 512, "max": 2048 },
+    "steps": { "type": "integer", "default": 25, "min": 1, "max": 100 },
+    "cfg": { "type": "number", "default": 7, "min": 1, "max": 20 },
+    "checkpoint": {
+      "type": "string",
+      "default": "juggernautXL_ragnarokBy.safetensors",
+      "enumFrom": "models.checkpoints"
+    }
+  },
+  "stages": [
+    {
+      "id": "generate",
+      "kind": "comfy-workflow",
+      "workflow": "workflow.api.json",
+      "patch": {
+        "6.inputs.text": "{{prompt}}",
+        "7.inputs.text": "{{negative}}",
+        "5.inputs.width": "{{width}}",
+        "5.inputs.height": "{{height}}",
+        "4.inputs.ckpt_name": "{{checkpoint}}",
+        "3.inputs.seed": "{{seed | randomIfNull}}",
+        "3.inputs.steps": "{{steps}}",
+        "3.inputs.cfg": "{{cfg}}"
+      },
+      "pick": "first-image"
+    }
+  ],
+  "save": {
+    "from": "@generate",
+    "dir": "outputs/{{processId}}",
+    "name": "{{processId}}_{{timestamp}}.{{ext}}"
+  }
+}

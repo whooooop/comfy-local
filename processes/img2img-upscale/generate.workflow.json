@@ -1,0 +1,7 @@
+{
+  "workflow": "generate.api.json",
+  "description": "Stage 1 of img2img-upscale: SDXL text-to-image base render at 1024x1024 before model upscaling.",
+  "tags": ["text2img", "sdxl", "image", "base-render"],
+  "inputs": ["prompt", "negative", "seed", "width", "height", "steps", "cfg", "checkpoint"],
+  "models": ["juggernautXL_ragnarokBy.safetensors"]
+}

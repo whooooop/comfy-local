@@ -1,0 +1,7 @@
+{
+  "workflow": "upscale.api.json",
+  "description": "Stage 2 of img2img-upscale: 4x ESRGAN model upscale of an input image. Takes the previous stage output as @input via the LoadImage node.",
+  "tags": ["upscale", "esrgan", "4x", "image", "апскейл", "увеличить"],
+  "inputs": ["@input", "upscale_model"],
+  "models": ["4x_foolhardy_Remacri.pth"]
+}
