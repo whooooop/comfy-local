@@ -3,3 +3,6 @@ node_modules/
 outputs/
 *.log
 .DS_Store
+
+# packaged single-exe build
+comfy-station.exe

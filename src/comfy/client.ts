@@ -156,8 +156,104 @@ export class ComfyClient {
     }
   }
 
+  /** This server session's stable client_id — tags every /prompt we submit so
+   *  we can tell our work apart from anything pushed straight to :8000. */
+  get ownClientId(): string {
+    return this.clientId;
+  }
+
+  /** GET /queue parsed into prompt_id + client_id per item. ComfyUI returns
+   *  each entry as `[number, prompt_id, prompt, extra_data, outputs]`; the
+   *  submitter's client_id lives in `extra_data.client_id`. */
+  async getQueue(): Promise<{
+    running: Array<{ promptId: string; clientId?: string }>;
+    pending: Array<{ promptId: string; clientId?: string }>;
+  }> {
+    const res = await fetch(`${this.base()}/queue`);
+    if (!res.ok) throw new Error(`ComfyUI /queue ${res.status}`);
+    const data = (await res.json()) as {
+      queue_running?: unknown[][];
+      queue_pending?: unknown[][];
+    };
+    const parse = (arr?: unknown[][]): Array<{ promptId: string; clientId?: string }> =>
+      (arr ?? [])
+        .map((it) => {
+          const promptId = String(it?.[1] ?? '');
+          const extra = it?.[3] as { client_id?: string } | undefined;
+          return { promptId, clientId: extra?.client_id };
+        })
+        .filter((x) => x.promptId);
+    return { running: parse(data.queue_running), pending: parse(data.queue_pending) };
+  }
+
+  /** Wipe ComfyUI's own queue completely (clear pending + interrupt running).
+   *  Called on comfy-up and on a station queue clear so stray work never runs. */
+  async clearQueue(): Promise<void> {
+    try {
+      await fetch(`${this.base()}/queue`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clear: true }),
+      });
+      await this.interrupt();
+    } catch {
+      // best-effort
+    }
+  }
+
+  /** POST /queue {delete:[id]} — remove ONE prompt from ComfyUI's queue by id.
+   *  Essential when abandoning a task (cancel / watchdog-confirmed hang):
+   *  /interrupt only stops the RUNNING prompt, so a prompt we gave up on while it
+   *  was still *pending* would otherwise linger in ComfyUI and later run as a
+   *  zombie alongside the next task. Deleting by id removes it whether it's
+   *  pending or already gone. Best-effort. */
+  async deletePrompt(promptId: string): Promise<void> {
+    try {
+      await fetch(`${this.base()}/queue`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ delete: [promptId] }),
+      });
+    } catch {
+      // best-effort
+    }
+  }
+
+  /** Pre-submit hard guarantee for single-flight: ComfyUI's queue MUST be empty
+   *  before we hand it our one in-flight prompt. The station is the only
+   *  legitimate producer AND runs strictly serial, so at submit time there can be
+   *  NO valid station prompt in ComfyUI. Anything still queued here is stale — a
+   *  foreign push straight to :8000, or an orphan we abandoned whose /interrupt
+   *  didn't remove it (it was only pending). Delete every pending item and
+   *  interrupt anything running so we always start from a clean slate. Returns
+   *  how many items were cleared. Best-effort. */
+  async enforceEmptyQueue(): Promise<number> {
+    try {
+      const { pending, running } = await this.getQueue();
+      if (pending.length) {
+        await fetch(`${this.base()}/queue`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ delete: pending.map((p) => p.promptId) }),
+        });
+      }
+      if (running.length) await this.interrupt();
+      return pending.length + running.length;
+    } catch {
+      return 0;
+    }
+  }
+
   /** POST /prompt — enqueue an API-format workflow. */
   async submitPrompt(graph: ComfyPromptGraph): Promise<SubmitResult> {
+    // Single-flight guard: the queue must be empty before we hand ComfyUI our
+    // (one and only) in-flight prompt — clear any stale item, foreign OR an
+    // orphan of ours, so two prompts can never coexist in ComfyUI.
+    const cleared = await this.enforceEmptyQueue();
+    if (cleared) {
+      // eslint-disable-next-line no-console
+      console.warn(`[station] cleared ${cleared} stale ComfyUI queue item(s) before submit`);
+    }
     const res = await fetch(`${this.base()}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

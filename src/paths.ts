@@ -18,12 +18,27 @@ function findRepoRoot(startDir: string): string {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export const repoRoot: string = process.env.STATION_REPO_ROOT
-  ? path.resolve(process.env.STATION_REPO_ROOT)
-  : findRepoRoot(here);
+/** The station's data root — holds station.config.json, processes/, outputs/,
+ *  models.catalog.json and .runtime/. Resolution order:
+ *  1. STATION_REPO_ROOT env (explicit; set by the autostart/installer).
+ *  2. Walk up from source to a package.json (dev / `tsx` / `npm start`).
+ *  3. Compiled single-exe: no package.json in the bundle → the directory the
+ *     executable sits in. Put comfy-station.exe in the station folder (next to
+ *     processes/ and station.config.json) and it just works. */
+function resolveRepoRoot(): string {
+  if (process.env.STATION_REPO_ROOT) return path.resolve(process.env.STATION_REPO_ROOT);
+  try {
+    return findRepoRoot(here);
+  } catch {
+    return path.dirname(process.execPath);
+  }
+}
+
+export const repoRoot: string = resolveRepoRoot();
 
 export const runtimeDir: string = path.join(repoRoot, '.runtime');
 export const queueFile: string = path.join(runtimeDir, 'queue.json');
+export const statsFile: string = path.join(runtimeDir, 'stats.json');
 export const serverLogFile: string = path.join(runtimeDir, 'server.log');
 export const comfyLogFile: string = path.join(runtimeDir, 'comfy.log');
 export const comfyPidFile: string = path.join(runtimeDir, 'comfy.pid');

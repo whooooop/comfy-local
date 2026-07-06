@@ -1,0 +1,42 @@
+{
+  "id": "flux-icon-alpha",
+  "title": "Flux icon on transparent background",
+  "description": "Одиночная иконка/предмет на ПРОЗРАЧНОМ фоне (alpha) через Flux (flux1-dev-fp8 + Turbo LoRA), с автоматическим удалением фона (RMBG/INSPYRENET). Для UI-иконок валюты, пикапов, искр, токенов в аниме/cel-shaded стиле. НЕ SDXL. Выдаёт PNG с альфой.",
+  "tags": ["image", "flux", "icon", "иконка", "transparent", "прозрачный фон", "alpha", "альфа", "cutout", "sprite", "спрайт", "пикап", "pickup", "token", "cel-shaded", "anime", "no background"],
+  "scope": "global",
+  "output": "image",
+  "requiresComfy": true,
+  "params": {
+    "prompt": { "type": "string", "required": true, "describe": "что нарисовать (один объект по центру)" },
+    "negative": { "type": "string", "default": "photorealistic, realistic, photo, 3d render, octane, unreal engine, pbr, gritty, grunge, dirty, noisy, muddy colors, desaturated, washed out, dull, low contrast, thin sketchy linework, harsh thick black outline, text, words, letters, numbers, watermark, logo, signature, ui frame, hud, blurry, lowres, low quality, jpeg artifacts, cluttered, busy, cropped subject, gear, cog, sprocket" },
+    "seed": { "type": "integer", "default": null, "describe": "null = случайный" },
+    "width": { "type": "integer", "default": 1024, "min": 512, "max": 1536 },
+    "height": { "type": "integer", "default": 1024, "min": 512, "max": 1536 },
+    "steps": { "type": "integer", "default": 8, "min": 4, "max": 40 },
+    "guidance": { "type": "number", "default": 3.5, "min": 1, "max": 10, "describe": "Flux guidance" },
+    "loraStrength": { "type": "number", "default": 1.0, "min": 0, "max": 1.5, "describe": "Flux Turbo LoRA strength" }
+  },
+  "stages": [
+    {
+      "id": "generate",
+      "kind": "comfy-workflow",
+      "workflow": "workflow.api.json",
+      "patch": {
+        "6.inputs.text": "{{prompt}}",
+        "7.inputs.text": "{{negative}}",
+        "5.inputs.width": "{{width}}",
+        "5.inputs.height": "{{height}}",
+        "14.inputs.guidance": "{{guidance}}",
+        "11.inputs.strength_model": "{{loraStrength}}",
+        "3.inputs.seed": "{{seed | randomIfNull}}",
+        "3.inputs.steps": "{{steps}}"
+      },
+      "pick": "first-image"
+    }
+  ],
+  "save": {
+    "from": "@generate",
+    "dir": "outputs/{{processId}}",
+    "name": "{{processId}}_{{timestamp}}.{{ext}}"
+  }
+}

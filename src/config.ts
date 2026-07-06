@@ -11,12 +11,6 @@ const ManagedSchema = z.object({
   args: z.array(z.string()).default([]),
   cwd: z.string().min(1),
   port: z.number().int().positive().optional(),
-  /** Launch the command detached via `cmd /c start` instead of as a tracked
-   *  child. Required for the ComfyUI Electron build, whose launcher hands off
-   *  to a background process and exits immediately when spawned directly (the
-   *  single-instance bounce). With detached launch, health/kills are managed by
-   *  port + taskkill rather than a child handle. Windows-only effect. */
-  detached: z.boolean().default(false),
   startupTimeoutMs: z.number().int().positive().default(60_000),
   restartBackoffMs: z.number().int().nonnegative().default(5_000),
   /** CPU priority class for the ComfyUI process and ALL descendants
@@ -25,6 +19,9 @@ const ManagedSchema = z.object({
   priority: PrioritySchema.optional(),
   /** Extra env vars for the spawned process (PYTORCH_CUDA_ALLOC_CONF, HF_HOME…). */
   env: z.record(z.string(), z.string()).optional(),
+  /** Absolute path to ComfyUI's `models/` directory, for download_model. If
+   *  omitted, it's derived from `--base-directory` in args (→ `<base>/models`). */
+  modelsDir: z.string().optional(),
   /** When the queue goes empty, after `idleTrimDelayMs` the keeper forces
    *  ComfyUI's working set into the pagefile (Win32 EmptyWorkingSet). */
   idleTrimMemory: z.boolean().default(true),
@@ -42,6 +39,15 @@ const ExternalSchema = z.object({
 const ConfigSchema = z.object({
   port: z.number().int().positive().default(5180),
   host: z.string().default('127.0.0.1'),
+  /** Remote access control. Loopback clients are always trusted (no token).
+   *  Non-loopback (LAN) clients must send `Authorization: Bearer <token>`.
+   *  If `host` is non-loopback and no token is set, remote requests are refused
+   *  outright — the station never exposes an unauthenticated surface to the LAN. */
+  auth: z
+    .object({
+      token: z.string().min(1).optional(),
+    })
+    .default({}),
   comfy: z.discriminatedUnion('mode', [ManagedSchema, ExternalSchema]),
   health: z
     .object({
@@ -83,12 +89,31 @@ export function loadConfig(): StationConfig {
   return parsed.data;
 }
 
+/** Resolve ComfyUI's models/ directory for download_model: explicit
+ *  `comfy.modelsDir`, else `<--base-directory>/models`, else undefined
+ *  (external mode or no base given → downloads disabled). */
+export function resolveModelsDir(config: StationConfig): string | undefined {
+  if (config.comfy.mode !== 'managed') return undefined;
+  const managed = config.comfy;
+  if (managed.modelsDir) return managed.modelsDir;
+  const args = managed.args;
+  const i = args.indexOf('--base-directory');
+  if (i >= 0 && args[i + 1]) return path.join(args[i + 1], 'models');
+  return undefined;
+}
+
 function withEnvOverrides(raw: unknown): unknown {
   if (typeof raw !== 'object' || raw === null) return raw;
   const obj = raw as Record<string, unknown>;
   if (process.env.STATION_PORT) {
     const n = Number(process.env.STATION_PORT);
     if (Number.isFinite(n)) obj.port = n;
+  }
+  if (process.env.STATION_HOST) obj.host = process.env.STATION_HOST;
+  if (process.env.STATION_TOKEN) {
+    const auth = (obj.auth ?? {}) as Record<string, unknown>;
+    auth.token = process.env.STATION_TOKEN;
+    obj.auth = auth;
   }
   return obj;
 }

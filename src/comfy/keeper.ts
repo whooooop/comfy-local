@@ -6,9 +6,9 @@ import { logger, appendRaw } from '../logger.js';
 import { comfyLogFile, comfyPidFile } from '../paths.js';
 
 /** Map our config priority names to PowerShell ProcessPriorityClass values.
- *  ComfyUI Desktop spawns a python child doing the heavy lifting; we apply
- *  this to the WHOLE descendant tree so the GPU worker also drops out of the
- *  foreground scheduling class. */
+ *  ComfyUI runs headless as a tracked python child; we apply this to the whole
+ *  descendant tree so any spawned worker also drops out of the foreground
+ *  scheduling class. */
 const PRIORITY_TO_PS: Record<string, string> = {
   idle: 'Idle',
   belownormal: 'BelowNormal',
@@ -19,7 +19,7 @@ const PRIORITY_TO_PS: Record<string, string> = {
 
 /** Force Windows to evict the process's working-set into the pagefile. The
  *  process keeps running; pages reload on access. Applied recursively to the
- *  whole descendant tree (electron + python). */
+ *  whole descendant tree (python + any GPU workers). */
 function trimWorkingSetTreeWindows(rootPid: number): void {
   if (process.platform !== 'win32') return;
   const script = `
@@ -102,10 +102,6 @@ const PORT_REGEXES = [
 const MAX_RESTARTS_PER_WINDOW = 5;
 const RESTART_WINDOW_MS = 5 * 60_000;
 
-/** A clean (code 0) exit faster than this after spawn is a single-instance
- *  bounce / launcher hand-off, not a crash. See child.on('exit'). */
-const FAST_EXIT_MS = 4_000;
-
 export function createKeeper(config: StationConfig): ComfyKeeper {
   const mode = config.comfy.mode;
   let currentUrl: string =
@@ -114,7 +110,6 @@ export function createKeeper(config: StationConfig): ComfyKeeper {
       : `http://127.0.0.1:${(config.comfy as { port?: number }).port ?? 8000}`;
 
   let child: ChildProcess | null = null;
-  let detachedMode = false;
   let healthTimer: NodeJS.Timeout | null = null;
   let priorityTimer: NodeJS.Timeout | null = null;
   let failCount = 0;
@@ -216,18 +211,16 @@ export function createKeeper(config: StationConfig): ComfyKeeper {
     });
   }
 
-  /** Kill every ComfyUI.exe (Electron is multi-process; any of them may hold
-   *  the single-instance lock) and the owner of the comfy port (the venv python
-   *  — otherwise a fresh instance can't bind the port). Best-effort, Windows
-   *  only. Called from respawn() when nobody answers the port: without it a
-   *  fresh spawn keeps bouncing off a dead instance's lock (exit 0 in ~60ms)
-   *  and killChild() can't reach the orphaned process. */
-  function killAllComfyProcesses(): Promise<void> {
+  /** Kill whatever process currently listens on the comfy port. Best-effort,
+   *  Windows only. Called from respawn() when nobody answers the port: a dead
+   *  python that still holds the socket would stop a fresh instance from binding
+   *  it. With a tracked child killChild() usually suffices, but this also clears
+   *  an orphan the keeper lost track of (e.g. after a hard restart). */
+  function killPortOwner(): Promise<void> {
     if (process.platform !== 'win32') return Promise.resolve();
     const port = Number(new URL(currentUrl).port) || 8000;
     const script = `
 $ErrorActionPreference='SilentlyContinue';
-Get-Process -Name ComfyUI -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue;
 $c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue;
 if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } }
 `.replace(/\s+/g, ' ').trim();
@@ -236,8 +229,8 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
         `powershell -NoProfile -ExecutionPolicy Bypass -Command "${script.replace(/"/g, '\\"')}"`,
         { windowsHide: true },
         (err) => {
-          if (err) logger.debug({ err: err.message }, 'killAllComfyProcesses failed (non-fatal)');
-          else logger.info({ port }, 'cleared stale ComfyUI.exe + port owner before respawn');
+          if (err) logger.debug({ err: err.message }, 'killPortOwner failed (non-fatal)');
+          else logger.info({ port }, 'cleared port owner before respawn');
           resolve();
         },
       );
@@ -276,10 +269,9 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
         return;
       }
 
-      // Nobody answers the port, but a dead ComfyUI.exe may still hold the
-      // Electron single-instance lock — any spawn bounces off it forever. Kill
-      // all ComfyUI.exe and the port owner so a fresh spawn can take the lock.
-      await killAllComfyProcesses();
+      // Nobody answers the port, but a lost orphan may still hold the socket —
+      // a fresh spawn couldn't bind it. Clear the port owner first.
+      await killPortOwner();
 
       await new Promise((r) => setTimeout(r, backoffMs));
       if (stopping) return;
@@ -316,24 +308,6 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
     failCount = 0;
     startupGraceUntil = Date.now() + cfg.startupTimeoutMs;
 
-    // Detached launch for the ComfyUI Electron build: its launcher hands off to
-    // a background process and exits instantly when spawned as a direct child
-    // (single-instance bounce → nothing actually starts). `cmd /c start "" /b`
-    // detaches the real ComfyUI; we then track it by port, not by child handle.
-    if (process.platform === 'win32' && cfg.detached) {
-      detachedMode = true;
-      const launcher = spawn('cmd', ['/c', 'start', '', cfg.command, ...cfg.args], {
-        cwd: cfg.cwd,
-        stdio: 'ignore',
-        windowsHide: true,
-        env: cfg.env ? { ...process.env, ...cfg.env } : process.env,
-      });
-      launcher.unref();
-      // portKnown is already true (configured port); health-loop adopts comfy
-      // once it binds the port. No stdout to read, no child to track.
-      return;
-    }
-
     child = spawn(cfg.command, cfg.args, {
       cwd: cfg.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -344,9 +318,9 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
       try { fs.writeFileSync(comfyPidFile, String(child.pid)); } catch { /* ignore */ }
     }
 
-    // Lower the priority of the process and all descendants (electron + python).
-    // Python workers appear with a delay and may restart, so re-apply every 30s
-    // while the process lives.
+    // Lower the priority of the process and all descendants. Worker subprocesses
+    // can appear with a delay and may restart, so re-apply every 30s while the
+    // process lives.
     if (cfg.priority && child.pid) {
       const rootPid = child.pid;
       const apply = (): void => applyPriorityTreeWindows(rootPid, cfg.priority!);
@@ -388,20 +362,9 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
       child = null;
       try { fs.unlinkSync(comfyPidFile); } catch { /* ignore */ }
       if (stopping || idleStopped) return;
-      // ComfyUI Electron is single-instance. A spawn that bounces off an already
-      // held lock (dead/foreign ComfyUI.exe) exits cleanly code 0 in ~100ms.
-      // Respawning from here → infinite bounce-loop. A fast clean exit is not a
-      // crash to fix with an instant respawn: hand recovery to the health-loop.
-      // It waits out the startup grace and only then calls respawn(), which now
-      // first kills dead ComfyUI.exe — breaking the lock deadlock.
-      if (code === 0 && aliveMs < FAST_EXIT_MS) {
-        logger.warn(
-          { aliveMs },
-          'comfy exited fast & clean (single-instance bounce / launcher hand-off) — health-loop will recover',
-        );
-        return;
-      }
-      // A real crash — respawn immediately.
+      // The tracked python child exited on its own — a crash or a bad launch.
+      // Respawn; the restart-rate guard in respawn() throttles a persistent
+      // failure (e.g. a config error) into a long backoff instead of a tight loop.
       void respawn();
     });
 
@@ -424,9 +387,9 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
         startHealthLoop();
         return;
       }
-      // 2. Adopt an externally-launched instance (user opened ComfyUI Desktop).
-      // Don't spawn — a second window would be killed by the single-instance
-      // lock → respawn loop.
+      // 2. Adopt an already-running instance (a comfy someone launched by hand,
+      // or an orphan from a previous life still bound to the port). Don't spawn
+      // a second one that couldn't bind the port anyway.
       if (await pingOnce(2_000)) {
         logger.info({ url: currentUrl }, 'comfy already up — adopting external process');
       } else {
@@ -449,9 +412,7 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
   async function idleShutdown(): Promise<void> {
     if (mode !== 'managed') return;
     if (stopping || idleStopped) return;
-    // Detached mode has no child handle — gate on `up` instead of `child`.
-    if (!detachedMode && !child) return;
-    if (detachedMode && !up) return;
+    if (!child) return;
     idleStopped = true;
     stopHealthLoop();
     if (priorityTimer) { clearInterval(priorityTimer); priorityTimer = null; }
@@ -460,8 +421,7 @@ if ($c) { $c.OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Proce
       up = false;
       bus.emit({ type: 'comfy-down', payload: { reason: 'idle-shutdown', mode } });
     }
-    if (detachedMode) await killAllComfyProcesses();
-    else await killChild();
+    await killChild();
     try { fs.unlinkSync(comfyPidFile); } catch { /* ignore */ }
   }
 

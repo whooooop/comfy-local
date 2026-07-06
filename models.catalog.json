@@ -1,0 +1,186 @@
+{
+  "_note": "Curated 'what is this model for' layer over ComfyUI's installed files. Advisory only — the station never restricts model choice, and new models can be added (download_model) at any time. Keys under each kind are the EXACT filenames ComfyUI reports. Installed files missing here surface as 'uncatalogued' in list_models; annotate them as you learn what they are.",
+  "checkpoints": {
+    "juggernautXL_ragnarokBy.safetensors": {
+      "base": "SDXL",
+      "purpose": "Photoreal SDXL checkpoint. AVOID — the user considers its quality poor; prefer Flux (diffusion_models/flux1-dev-fp8) for images.",
+      "tags": ["sdxl", "photoreal", "avoid", "deprecated"],
+      "avoid": true,
+      "when": "Only if SDXL is specifically required and no Flux path is available. Otherwise use Flux."
+    },
+    "DreamShaper_8_pruned.safetensors": {
+      "base": "SD1.5",
+      "purpose": "Versatile SD1.5 checkpoint — artistic + semi-realistic, fast and light.",
+      "tags": ["sd1.5", "artistic", "illustration", "fast", "арт", "иллюстрация"],
+      "when": "Quick 512–768px images, low VRAM, stylized/artistic output."
+    },
+    "v1-5-pruned-emaonly-fp16.safetensors": {
+      "base": "SD1.5",
+      "purpose": "Vanilla Stable Diffusion 1.5 base model.",
+      "tags": ["sd1.5", "base", "baseline"],
+      "when": "Baseline SD1.5, ControlNet/LoRA compatibility, or as a fallback."
+    },
+    "hunyuan_3d_v2.1.safetensors": {
+      "base": "Hunyuan3D-2.1",
+      "purpose": "Image→3D mesh generation (Tencent Hunyuan3D 2.1).",
+      "tags": ["3d", "mesh", "image-to-3d", "hunyuan", "3д", "меш"],
+      "when": "Turning a single image into a textured 3D mesh (.glb)."
+    },
+    "stable-audio-open-1.0.safetensors": {
+      "base": "StableAudioOpen-1.0",
+      "purpose": "Text→audio generation (Stable Audio Open 1.0).",
+      "tags": ["audio", "music", "sound", "text-to-audio", "аудио", "звук", "музыка"],
+      "when": "Generating short sound effects or music clips from a prompt."
+    }
+  },
+  "diffusion_models": {
+    "flux1-dev-fp8.safetensors": {
+      "base": "Flux.1-dev",
+      "purpose": "Flux.1-dev text-to-image diffusion model (fp8) — top-tier prompt adherence and quality. The user's preferred image model.",
+      "tags": ["flux", "flux1", "text-to-image", "t2i", "high-quality", "текст-в-картинку", "preferred", "default"],
+      "vramGb": 16,
+      "preferred": true,
+      "when": "DEFAULT choice for images — prefer over SDXL/juggernaut. Needs ae.safetensors VAE + a CLIP/T5 text encoder."
+    },
+    "flux2_dev_fp8mixed.safetensors": {
+      "base": "Flux.2-dev",
+      "purpose": "Flux.2-dev text-to-image diffusion model (fp8 mixed) — newer Flux generation.",
+      "tags": ["flux", "flux2", "text-to-image", "t2i", "high-quality"],
+      "vramGb": 16,
+      "when": "Newer Flux.2 pipeline; pair with the Flux Turbo LoRA for fast sampling."
+    },
+    "z_image_turbo_bf16.safetensors": {
+      "base": "Z-Image-Turbo",
+      "purpose": "Z-Image turbo text-to-image (bf16) — very fast, few-step generation.",
+      "tags": ["z-image", "turbo", "fast", "few-step", "text-to-image", "быстро"],
+      "when": "Fast previews / low-step image generation."
+    },
+    "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors": {
+      "base": "Wan2.2-I2V-14B",
+      "purpose": "Wan2.2 image-to-video 14B diffusion model — high-noise stage.",
+      "tags": ["wan", "wan2.2", "i2v", "video", "14b", "видео", "картинка-в-видео"],
+      "vramGb": 24,
+      "when": "Wan2.2 I2V; run with the low-noise model + 4-step lightx2v LoRAs for speed."
+    },
+    "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors": {
+      "base": "Wan2.2-I2V-14B",
+      "purpose": "Wan2.2 image-to-video 14B diffusion model — low-noise stage.",
+      "tags": ["wan", "wan2.2", "i2v", "video", "14b", "видео"],
+      "vramGb": 24,
+      "when": "Low-noise counterpart to the high-noise Wan2.2 I2V model."
+    },
+    "WanVideo\\2_2\\Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors": {
+      "base": "Wan2.2-Animate-14B",
+      "purpose": "Wan2.2 Animate 14B — character animation / video generation.",
+      "tags": ["wan", "wan2.2", "animate", "video", "character", "видео", "анимация"],
+      "vramGb": 24,
+      "when": "Wan Animate pipelines (pair with WanAnimate relight LoRA)."
+    },
+    "hunyuan3d-dit-v2-1-fp16.ckpt": {
+      "base": "Hunyuan3D-2.1",
+      "purpose": "Hunyuan3D 2.1 DiT — the diffusion backbone for image→3D mesh.",
+      "tags": ["hunyuan", "3d", "dit", "image-to-3d", "3д", "меш"],
+      "when": "Hunyuan3D 2.1 mesh generation (with Hunyuan3D VAE)."
+    },
+    "hy3dgen\\hunyuan3d-dit-v2-1\\model.fp16.ckpt": {
+      "base": "Hunyuan3D-2.1",
+      "purpose": "Hunyuan3D 2.1 DiT (hy3dgen layout path) — same backbone, alternate location.",
+      "tags": ["hunyuan", "3d", "dit", "image-to-3d"],
+      "when": "Hunyuan3D 2.1 when a node expects the hy3dgen folder layout."
+    },
+    "hunyuan3d-dit-v2-0-fp16.safetensors": {
+      "base": "Hunyuan3D-2.0",
+      "purpose": "Hunyuan3D 2.0 DiT — older image→3D backbone.",
+      "tags": ["hunyuan", "3d", "dit", "image-to-3d"],
+      "when": "Hunyuan3D 2.0 mesh generation; prefer 2.1 when available."
+    },
+    "acestep_v1.5_turbo.safetensors": {
+      "base": "ACE-Step-1.5-turbo",
+      "purpose": "ACE-Step 1.5 turbo — fast text→music/audio diffusion.",
+      "tags": ["audio", "music", "ace-step", "turbo", "аудио", "музыка"],
+      "when": "Fast music/audio generation (with the ACE-Step VAE)."
+    },
+    "lotus-depth-d-v1-1.safetensors": {
+      "base": "Lotus",
+      "purpose": "Lotus depth estimator — produces depth maps from images.",
+      "tags": ["depth", "estimation", "controlnet", "preprocessor", "глубина"],
+      "when": "Generating a depth map to drive depth-conditioned generation (e.g. Flux depth LoRA)."
+    }
+  },
+  "loras": {
+    "flux1-depth-dev-lora.safetensors": {
+      "base": "Flux.1-dev",
+      "purpose": "Flux depth-conditioning LoRA — structure/geometry control from a depth map.",
+      "tags": ["flux", "depth", "controlnet", "structure", "глубина", "контроль"],
+      "when": "Flux generations that must follow a depth map / preserve composition."
+    },
+    "Flux_2-Turbo-LoRA_comfyui.safetensors": {
+      "base": "Flux",
+      "purpose": "Flux turbo / few-step distillation LoRA — big speedup at low step counts.",
+      "tags": ["flux", "turbo", "fast", "few-step", "ускорение", "speed"],
+      "when": "Fast Flux sampling (~4–8 steps) when quality can trade for speed."
+    },
+    "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors": {
+      "base": "Wan2.2-I2V",
+      "purpose": "Wan2.2 image-to-video 4-step speed LoRA (high-noise stage).",
+      "tags": ["wan", "wan2.2", "i2v", "video", "lightx2v", "4-step", "видео", "ускорение"],
+      "when": "Fast Wan2.2 I2V — pair the high-noise + low-noise LoRAs for a 4-step run."
+    },
+    "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors": {
+      "base": "Wan2.2-I2V",
+      "purpose": "Wan2.2 image-to-video 4-step speed LoRA (low-noise stage).",
+      "tags": ["wan", "wan2.2", "i2v", "video", "lightx2v", "4-step", "видео", "ускорение"],
+      "when": "Fast Wan2.2 I2V — the low-noise counterpart to the high-noise LoRA."
+    },
+    "WanVideo\\Lightx2v\\lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors": {
+      "base": "Wan2.x-I2V-14B",
+      "purpose": "Wan 14B I2V lightx2v step-distillation LoRA (480p, rank64).",
+      "tags": ["wan", "i2v", "video", "lightx2v", "distill", "480p", "видео"],
+      "when": "Speeding up Wan 14B image-to-video at 480p."
+    },
+    "WanVideo\\WanAnimate_relight_lora_fp16.safetensors": {
+      "base": "Wan-Animate",
+      "purpose": "Wan Animate relighting LoRA — adjusts lighting for character animation.",
+      "tags": ["wan", "animate", "relight", "lighting", "video", "видео", "свет"],
+      "when": "Wan Animate pipelines that need consistent relighting."
+    }
+  },
+  "vaes": {
+    "ae.safetensors": {
+      "base": "Flux",
+      "purpose": "Flux autoencoder (VAE) — required to decode Flux latents.",
+      "tags": ["flux", "vae", "autoencoder"],
+      "when": "Any Flux workflow."
+    },
+    "vae-ft-mse-840000-ema-pruned.safetensors": {
+      "base": "SD1.5",
+      "purpose": "Standard SD1.5 fine-tuned VAE (ft-mse-840000) — better color/detail.",
+      "tags": ["sd1.5", "vae", "ft-mse"],
+      "when": "SD1.5 checkpoints that don't bundle a good VAE."
+    },
+    "wan_2.1_vae.safetensors": {
+      "base": "Wan2.1",
+      "purpose": "Wan 2.1 video VAE.",
+      "tags": ["wan", "wan2.1", "vae", "video", "видео"],
+      "when": "Wan 2.1/2.2 video decode."
+    },
+    "Wan2_1_VAE_bf16.safetensors": {
+      "base": "Wan2.1",
+      "purpose": "Wan 2.1 video VAE (bf16).",
+      "tags": ["wan", "wan2.1", "vae", "video", "bf16", "видео"],
+      "when": "Wan video decode in bf16."
+    },
+    "Hunyuan3D-vae-v2-1-fp16.ckpt": {
+      "base": "Hunyuan3D-2.1",
+      "purpose": "VAE for the Hunyuan3D 2.1 mesh pipeline.",
+      "tags": ["hunyuan", "3d", "vae"],
+      "when": "Hunyuan3D 2.1 image→3D workflows."
+    },
+    "ace_1.5_vae.safetensors": {
+      "base": "ACE-Step",
+      "purpose": "VAE for ACE-Step audio generation.",
+      "tags": ["audio", "ace-step", "vae", "аудио"],
+      "when": "ACE-Step audio pipelines."
+    }
+  }
+}

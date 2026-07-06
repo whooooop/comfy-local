@@ -1,13 +1,62 @@
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { queueFile, runtimeDir } from '../paths.js';
 import { logger } from '../logger.js';
-import type { QueueFile, Task, TaskStatus } from './types.js';
+import { writeJsonAtomic } from './atomic-write.js';
+import { deadlineFromNow } from './estimate.js';
+import type { QueueFile, ResourceType, Task, TaskMeta, TaskStatus } from './types.js';
 import { TERMINAL_STATUSES } from './types.js';
 
 const EMPTY: QueueFile = { version: 1, tasks: [] };
+
+/** Keep at most this many finished tasks (and no older than the age cap) so the
+ *  queue view can show recent outcomes without growing unbounded. */
+const TERMINAL_KEEP = 30;
+const TERMINAL_MAX_AGE_MS = 60 * 60_000;
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** Human-readable, sortable task id: `<process>-YYYYMMDD-HHmmss-xxxx`.
+ *  You can tell at a glance WHICH recipe and WHEN it was queued. The random
+ *  suffix keeps it unique within the same second. */
+function readableId(kind: string): string {
+  const d = new Date();
+  const stamp =
+    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
+    `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const slug =
+    kind
+      .split('@')[0] // drop the local/inline hash suffix — keep the process id
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'task';
+  return `${slug}-${stamp}-${randomUUID().slice(0, 4)}`;
+}
+
+/** Backfill fields added after a queue.json was first written, so older files
+ *  (and any hand-edited ones) load without `undefined` surprises. */
+function normalize(t: Task): Task {
+  if (!Array.isArray(t.statusHistory)) {
+    t.statusHistory = [{ status: t.status, at: t.startedAt ?? t.createdAt }];
+  }
+  if (typeof t.retryCount !== 'number') t.retryCount = 0;
+  if (!t.resourceType) t.resourceType = 'image';
+  return t;
+}
+
+export interface AddTaskInput {
+  kind: string;
+  input: unknown;
+  conflictKey?: string;
+  label?: string;
+  resourceType: ResourceType;
+  meta?: TaskMeta;
+  estimateMs?: number;
+  estimateSource?: 'stats' | 'default';
+}
 
 export class QueueStore {
   private data: QueueFile = EMPTY;
@@ -23,6 +72,7 @@ export class QueueStore {
       if (parsed.version !== 1 || !Array.isArray(parsed.tasks)) {
         throw new Error('unexpected queue.json shape');
       }
+      parsed.tasks.forEach(normalize);
       this.data = parsed;
     } catch (err) {
       const corruptPath = path.join(
@@ -38,9 +88,9 @@ export class QueueStore {
     }
   }
 
-  /** Reset transient statuses on bootstrap: any non-terminal task is requeued.
-   *  Terminal tasks (done/error/cancelled) are removed — they must not linger
-   *  in the queue after a server restart. */
+  /** Reset transient statuses on bootstrap: any non-terminal task is requeued
+   *  (retry count preserved). Terminal tasks (done/error/cancelled) are removed
+   *  — they must not linger after a server restart. */
   bootstrapReset(): void {
     let requeued = 0;
     const beforePruned = this.data.tasks.length;
@@ -50,7 +100,9 @@ export class QueueStore {
       t.status = 'queued';
       delete t.startedAt;
       delete t.comfy;
+      delete t.deadlineAt;
       t.progress = { phase: 'queued', pct: 0 };
+      t.statusHistory.push({ status: 'queued', at: new Date().toISOString() });
       requeued++;
     }
     if (pruned > 0 || requeued > 0) {
@@ -86,12 +138,24 @@ export class QueueStore {
     );
   }
 
-  add(input: Omit<Task, 'id' | 'status' | 'createdAt' | 'progress'>): Task {
+  add(input: AddTaskInput): Task {
+    let id = readableId(input.kind);
+    while (this.byId(id)) id = readableId(input.kind);
+    const now = new Date().toISOString();
     const task: Task = {
-      ...input,
-      id: randomUUID(),
+      id,
+      kind: input.kind,
       status: 'queued',
-      createdAt: new Date().toISOString(),
+      label: input.label,
+      resourceType: input.resourceType,
+      meta: input.meta,
+      createdAt: now,
+      statusHistory: [{ status: 'queued', at: now }],
+      retryCount: 0,
+      estimateMs: input.estimateMs,
+      estimateSource: input.estimateSource,
+      input: input.input,
+      conflictKey: input.conflictKey,
       progress: { phase: 'queued', pct: 0 },
     };
     this.data.tasks.push(task);
@@ -109,10 +173,43 @@ export class QueueStore {
 
   setStatus(id: string, status: TaskStatus, extra?: Partial<Task>): Task | undefined {
     return this.patch(id, (t) => {
+      const changed = t.status !== status;
       t.status = status;
       if (status === 'running' && !t.startedAt) t.startedAt = new Date().toISOString();
-      if (TERMINAL_STATUSES.has(status)) t.finishedAt = new Date().toISOString();
+      if (status === 'running') t.deadlineAt = deadlineFromNow(t);
+      if (TERMINAL_STATUSES.has(status)) {
+        t.finishedAt = new Date().toISOString();
+        delete t.deadlineAt;
+      }
+      if (changed) t.statusHistory.push({ status, at: new Date().toISOString() });
       if (extra) Object.assign(t, extra);
+    });
+  }
+
+  /** Re-queue a failed/hung task at the END of the line, bumping its retry
+   *  counter and clearing run state. Returns the task or undefined. */
+  requeueToEnd(id: string): Task | undefined {
+    const idx = this.data.tasks.findIndex((t) => t.id === id);
+    if (idx < 0) return undefined;
+    const [t] = this.data.tasks.splice(idx, 1);
+    t.status = 'queued';
+    t.retryCount += 1;
+    delete t.startedAt;
+    delete t.finishedAt;
+    delete t.comfy;
+    delete t.deadlineAt;
+    t.progress = { phase: 'queued', pct: 0 };
+    t.statusHistory.push({ status: 'queued', at: new Date().toISOString() });
+    this.data.tasks.push(t);
+    void this.persist();
+    return t;
+  }
+
+  /** Extend the active task's watchdog deadline (it's slow but alive). */
+  bumpDeadline(id: string, addMs: number): void {
+    this.patch(id, (t) => {
+      const base = t.deadlineAt ? Date.parse(t.deadlineAt) : Date.now();
+      t.deadlineAt = new Date(Math.max(base, Date.now()) + addMs).toISOString();
     });
   }
 
@@ -134,6 +231,27 @@ export class QueueStore {
     return removed;
   }
 
+  /** Trim retained terminal tasks to the most recent TERMINAL_KEEP and drop any
+   *  older than the age cap — keeps the queue file bounded while still showing
+   *  recent outcomes. */
+  trimTerminalRetention(): void {
+    const now = Date.now();
+    const terminal = this.data.tasks
+      .filter((t) => TERMINAL_STATUSES.has(t.status))
+      .sort(
+        (a, b) =>
+          Date.parse(b.finishedAt ?? b.createdAt) - Date.parse(a.finishedAt ?? a.createdAt),
+      );
+    const drop = new Set<string>();
+    terminal.forEach((t, i) => {
+      const age = t.finishedAt ? now - Date.parse(t.finishedAt) : 0;
+      if (i >= TERMINAL_KEEP || age > TERMINAL_MAX_AGE_MS) drop.add(t.id);
+    });
+    if (!drop.size) return;
+    this.data.tasks = this.data.tasks.filter((t) => !drop.has(t.id));
+    void this.persist();
+  }
+
   /** Move paused → queued (used when ComfyUI restarts). */
   resumeAfterComfyRestart(): Task[] {
     const touched: Task[] = [];
@@ -141,7 +259,9 @@ export class QueueStore {
       if (t.status === 'paused') {
         t.status = 'queued';
         delete t.comfy;
+        delete t.deadlineAt;
         t.progress = { phase: 'queued', pct: 0 };
+        t.statusHistory.push({ status: 'queued', at: new Date().toISOString() });
         touched.push(t);
       }
     }
@@ -153,6 +273,8 @@ export class QueueStore {
     const t = this.active();
     if (!t || t.status !== 'running') return undefined;
     t.status = 'paused';
+    delete t.deadlineAt;
+    t.statusHistory.push({ status: 'paused', at: new Date().toISOString() });
     void this.persist();
     return t;
   }
@@ -163,42 +285,12 @@ export class QueueStore {
     // Serialize writes to avoid two renames stomping each other. Catch errors
     // here — otherwise a rejection from a void call escapes to
     // unhandledRejection and crashes the server (Node 22 default).
-    this.writing = this.writing.then(() => this.writeNow()).catch((err) => {
-      logger.error({ err: (err as Error).message }, 'queue persist failed');
-    });
+    this.writing = this.writing
+      .then(() => writeJsonAtomic(queueFile, this.data))
+      .catch((err) => {
+        logger.error({ err: (err as Error).message }, 'queue persist failed');
+      });
     return this.writing;
-  }
-
-  private async writeNow(): Promise<void> {
-    await fsp.mkdir(path.dirname(queueFile), { recursive: true });
-    const tmp = `${queueFile}.${randomUUID().slice(0, 8)}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(this.data, null, 2) + '\n', 'utf8');
-    // Windows: if queue.json is open in another process (IDE, antivirus,
-    // explorer preview), rename fails with EPERM. Retry with backoff; as a
-    // last resort fall back to a direct write (loses atomicity but keeps data
-    // and doesn't crash the server).
-    let lastErr: NodeJS.ErrnoException | null = null;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        await fsp.rename(tmp, queueFile);
-        return;
-      } catch (err) {
-        lastErr = err as NodeJS.ErrnoException;
-        if (lastErr.code !== 'EPERM' && lastErr.code !== 'EBUSY') throw err;
-        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-      }
-    }
-    try {
-      const buf = await fsp.readFile(tmp);
-      await fsp.writeFile(queueFile, buf);
-      await fsp.unlink(tmp).catch(() => undefined);
-      logger.warn(
-        { code: lastErr?.code },
-        'queue.json rename blocked — fell back to direct write',
-      );
-    } catch {
-      throw lastErr;
-    }
   }
 }
 

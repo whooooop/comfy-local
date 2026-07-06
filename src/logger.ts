@@ -6,16 +6,17 @@ import { serverLogFile, ensureRuntimeDirs } from './paths.js';
 ensureRuntimeDirs();
 
 const fileStream = destination({ dest: serverLogFile, append: true, sync: false });
-const prettyStream = pretty({
-  colorize: true,
-  translateTime: 'HH:MM:ss.l',
-  ignore: 'pid,hostname',
-});
 
-const streams: StreamEntry[] = [
-  { stream: prettyStream },
-  { stream: fileStream },
-];
+// Always log to the file. Only add the pretty stdout stream when attached to a
+// real terminal (dev / `npm start` in a console). The packaged exe runs as a
+// windowless GUI-subsystem app with no console — writing to stdout there is
+// pointless and can error, so file-only is the correct default.
+const streams: StreamEntry[] = [{ stream: fileStream }];
+if (process.stdout && process.stdout.isTTY) {
+  streams.unshift({
+    stream: pretty({ colorize: true, translateTime: 'HH:MM:ss.l', ignore: 'pid,hostname' }),
+  });
+}
 
 export const logger: Logger = pino(
   { level: process.env.LOG_LEVEL ?? 'info' },

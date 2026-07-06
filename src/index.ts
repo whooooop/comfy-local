@@ -1,13 +1,16 @@
 import net from 'node:net';
 import { logger } from './logger.js';
-import { loadConfig } from './config.js';
+import { loadConfig, resolveModelsDir } from './config.js';
 import { ensureRuntimeDirs, repoRoot } from './paths.js';
 import { ComfyClient } from './comfy/client.js';
 import { createKeeper } from './comfy/keeper.js';
+import { DownloadManager } from './models/download.js';
 import { queue } from './queue/store.js';
+import { stats } from './queue/stats.js';
 import { Runner } from './queue/runner.js';
 import { discoverGlobalProcesses } from './process/registry.js';
 import { buildServer } from './http/server.js';
+import { launchTray } from './tray.js';
 
 /** Probe: is a TCP port free? true = free, false = taken. */
 function probePortFree(host: string, port: number): Promise<boolean> {
@@ -53,7 +56,26 @@ async function bootstrap(): Promise<void> {
     config.comfy.mode === 'managed' ? config.comfy.idleShutdownDelayMs : undefined;
   const runner = new Runner({ comfy, keeper, idleTrimDelayMs, idleShutdownDelayMs });
 
-  const app = await buildServer({ keeper, comfy, runner, host: config.host, port: config.port });
+  const modelsDir = resolveModelsDir(config);
+  const downloads = new DownloadManager(modelsDir, comfy);
+  logger.info({ modelsDir: modelsDir ?? '(unknown — downloads disabled)' }, 'download manager ready');
+
+  const loopbackHost = /^(127\.|::1$|localhost$)/.test(config.host);
+  if (!loopbackHost && !config.auth.token) {
+    logger.warn(
+      { host: config.host },
+      'station bound to a non-loopback host WITHOUT an auth token — remote requests will be refused (503). Set auth.token (or STATION_TOKEN) to allow LAN access.',
+    );
+  }
+  const app = await buildServer({
+    keeper,
+    comfy,
+    runner,
+    downloads,
+    host: config.host,
+    port: config.port,
+    token: config.auth.token,
+  });
 
   // Take the port BEFORE keeper.start(). A second server (hot-reload hand-off,
   // accidental double launch) must not spawn its own ComfyUI — that orphan
@@ -73,8 +95,12 @@ async function bootstrap(): Promise<void> {
   // Port is ours — now it's safe to bring up the persistent queue and ComfyUI.
   queue.load();
   queue.bootstrapReset();
+  stats.load();
   await keeper.start();
   void runner.loop();
+
+  // Windowless exe → give it a tray presence (icon + status + controls).
+  launchTray();
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'shutting down');

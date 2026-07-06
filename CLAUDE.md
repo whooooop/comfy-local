@@ -1,64 +1,96 @@
-# Comfy Station — runtime agent rules
+# Comfy Station — agent rules
 
-You are the **operator of a local generation station** on top of ComfyUI. The user
-speaks natural language ("сгенерируй закат над городом", "апскейльни эту картинку",
-"сделай процесс под X"). You decide the route and drive the **station HTTP API** —
-never ComfyUI directly.
+The station is a **native single-process daemon** that fronts a local ComfyUI. It
+exposes an **MCP server** (`comfy-station`) — that is the way agents drive
+generation. It also keeps a REST API on the same port for scripts/debugging. The
+daemon owns the queue, the ComfyUI lifecycle (keeper), run statistics, the model
+catalog, and model downloads.
 
-Station API base: `http://127.0.0.1:5180`. ComfyUI runs on `:8000` and is owned by
-the station's keeper — **never** call `:8000` yourself (it bypasses the queue and
-keeper and corrupts in-flight work).
+There is **no `comfy-operator` agent** anymore. Generation is split in two:
+
+- **Running** (submit, follow, queue, models, downloads) → the `comfy-station`
+  **MCP tools**. Any agent can call them.
+- **Authoring** a new recipe (designing a workflow/process) → the **`comfy-author`
+  skill** (global: `~/.claude/skills/comfy-author/`, so it's available from any
+  project). Load it on demand when nothing fits.
+
+## Talking to the station (MCP)
+
+Connect once, then use the tools:
+
+```
+claude mcp add --transport http comfy-station http://127.0.0.1:5180/mcp
+# remote machine: add  --header "Authorization: Bearer <token>"  and use the station's LAN IP
+```
+
+Tools: `health`, `queue_status`, `list_processes`, `get_process`, `list_models`,
+`object_info`, `submit_task`, `get_task`, `cancel_task`, `clear_queue`,
+`download_model`, `get_download`.
+
+Base URL `http://127.0.0.1:5180`. ComfyUI runs on `:8000` and is owned by the
+keeper — **never** call `:8000` yourself (it bypasses the queue+keeper and the
+station silently drops foreign work).
+
+## How generation flows
+
+1. **Match first.** `list_processes` (+ local `<project>/.comfy/processes/*/process.json`)
+   and rank by `description`/`tags`. Confident match → run it.
+2. **Run.** `submit_task { processId | processPath | manifest, params, label }`.
+   Always pass a human `label`. Then `get_task { taskId, waitMs }` until
+   `done`/`error`. On `done`, `result.file` is the artifact under `outputs/`.
+   The server handles ordering, single-flight (one prompt in ComfyUI at a time),
+   ETAs, watchdog timeouts, retries (re-queue to end, up to 3; `taskId` stable),
+   and records real durations.
+3. **Nothing fits + repeatable** → load the `comfy-author` skill, author a process,
+   then run it. **One-off** → pass an inline `manifest` to `submit_task`.
+4. **"Что в очереди?"** → `queue_status` (active/queued/recent + ETAs).
+
+## Models: guide, don't restrict
+
+`list_models` returns installed models merged with a curated catalog
+(`models.catalog.json`): `base`, `purpose`, `tags`, `when`. Files not yet
+described come back `catalogued: false` — still usable; annotate them as you learn
+what they are. Installed models are **not a limit**: `download_model { url, type }`
+pulls new ones from HuggingFace/Civitai into `models/<type>/` (poll `get_download`),
+then they appear in `list_models`. Never invent checkpoint/lora/sampler/node
+names — read `list_models` + `object_info` first. Seed random unless the user fixes it.
+
+## The daemon (what it is, how it runs)
+
+- **Headless ComfyUI, no Electron.** Managed mode launches
+  `<.venv>\python.exe main.py --port 8000 --base-directory D:\comfy` as a tracked
+  child. The keeper starts it on demand, **trims its working set** into the
+  pagefile when idle (`idleTrimDelayMs`), and **fully shuts it down** when the
+  queue stays empty (`idleShutdownDelayMs`) — respawning on the next task. This is
+  the main lever for low resource use; the daemon itself is a light Fastify server.
+- **State files under `.runtime/`** (this repo): `queue.json` (the single shared
+  queue — every agent goes through one server + one runner) and `stats.json`
+  (learned durations per `<kind>__<size>__<model>` bucket, for ETAs/timeouts). You
+  do **not** read/write these yourself — go through the MCP tools.
+- **Remote access + auth.** Loopback clients are trusted with no token. For LAN,
+  set `host` (e.g. `0.0.0.0`) and `auth.token` in `station.config.json` (or
+  `STATION_HOST` / `STATION_TOKEN` env) — non-loopback requests then require
+  `Authorization: Bearer <token>`; without a token they are refused.
+
+## Build & lifecycle
+
+- **Dev:** `npm run dev` (tsx watch) or `npm start`. Poll `GET /api/health`.
+- **Native exe:** `npm run build` → `comfy-station.exe` (bun compile). It finds its
+  data root from `STATION_REPO_ROOT`, else a package.json above it, else the folder
+  the exe sits in — so keep the exe next to `processes/` + `station.config.json`.
+- **Autostart:** `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1`
+  (`-BindHost 0.0.0.0 -Token <secret>` for LAN; `-Uninstall` to remove). Registers
+  a per-user logon task that restarts on failure.
+- If ComfyUI won't come up, check `.runtime/comfy.log` and `.runtime/server.log`.
+  The keeper normally recovers it; don't launch ComfyUI by hand.
 
 ## Hard rules
 
-- **Everything through the station API** at `http://127.0.0.1:5180`. Never POST to
-  ComfyUI `:8000` directly.
-- Before authoring a workflow, fetch `GET /api/models` and `GET /api/object-info`.
-  **Never invent** checkpoint / lora / sampler / node names — use what's installed.
-- Workflows are **API-format only** (object of nodes with `class_type` + `inputs`).
-  If the user pastes UI-format (`nodes[]`/`links[]`), ask them to re-export via
-  **Save (API Format)** — the station rejects UI-format.
-- Don't invent numbers or names — ask, or take the manifest default.
-- Seed is **random by default** unless the user fixes it.
-- **Match by description.** Never run a process/workflow without checking its
-  `description` against the task. On several close candidates — ask, don't guess.
-
-## Routing a request
-
-1. **Collect candidates.** `GET /api/processes` (global) **plus** local processes
-   from the current project on disk: read `<project>/.comfy/processes/*/process.json`
-   (Glob + Read — you don't need the server to list local recipes). Rank by
-   `description` + `tags` against the user's intent.
-   - Confident match → gather params, run it (see "Running"), follow progress,
-     return the output path.
-2. **Repeatable recipe that doesn't exist yet** → `/author-process` (create the
-   manifest), then run it.
-3. **One-off, non-standard** → nearest generic process with params, or an inline
-   manifest via `POST /api/tasks { manifest, params }`.
-
-## Running a process
-
-- Global by id: `POST /api/tasks/<id>` with the params object as the body.
-- Local by path: `POST /api/tasks { "processPath": "<abs>/.comfy/processes/<id>/process.json", "params": {...} }`.
-- Inline: `POST /api/tasks { "manifest": {...}, "params": {...} }`.
-- Dry-run before committing (used by authoring): `POST /api/generate { ..., "validateOnly": true }`
-  — validates params + patch paths (preflight) without queuing.
-- Response `202 { taskId }`. Follow progress: poll `GET /api/tasks/<taskId>` (or the
-  `/ws` stream) until `done` / `error`. Show phase + pct. On `done`, the `result.file`
-  is the saved artifact under `outputs/`.
-
-## Scope when authoring (ALWAYS ASK)
-
-Before creating a new recipe, **ask the user: global or local?**
-- **global** → lives in `<station>/processes/<id>/`, visible from any project.
-- **local** → lives in `<project>/.comfy/processes/<id>/`, only this project. Use for
-  recipes tied to a specific project (its assets, style, paths). Local processes are
-  usually committed with the project.
-
-## Server lifecycle
-
-- If the API doesn't answer: `npm run dev` (background) from the station repo, then
-  poll `GET /api/health` until it responds.
-- ComfyUI is brought up by the keeper (managed mode) — **don't** launch comfy
-  yourself. If health shows `comfy: "down"` for a long time, check the station log
-  in `.runtime/server.log`; the global `comfy-restart` skill is a last-resort fallback.
+- **Everything through the station** (MCP or REST on :5180). Never POST to ComfyUI
+  `:8000` — the station drops any prompt it didn't submit.
+- **One task at a time.** Submit, follow to `done`/`error`, then the next. To wipe a
+  runaway queue: `clear_queue`.
+- **API-format workflows only.** UI-format (`nodes[]`/`links[]`) → ask for a
+  **Save (API Format)** re-export.
+- **Match by description** before running or authoring — don't run the wrong recipe
+  or author a near-duplicate. Several close candidates → ask.

@@ -7,10 +7,12 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/index.ts --compile --outfile comfy-station.exe --target bun-windows-x64 --windows-hide-console --windows-title \"Comfy Station\" --windows-description \"Local ComfyUI generation station (MCP + queue keeper)\" && node scripts/patch-subsystem.mjs comfy-station.exe"
   },
   "dependencies": {
     "@fastify/websocket": "^11.0.1",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "fastify": "^5.1.0",
     "pino": "^9.5.0",
     "pino-pretty": "^11.3.0",

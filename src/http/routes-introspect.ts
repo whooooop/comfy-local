@@ -5,22 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ComfyClient } from '../comfy/client.js';
 import { outputsDir, processesDir, workflowsDir, toRepoRelative } from '../paths.js';
 import { logger } from '../logger.js';
-
-/** Pull an enum list out of /object_info: objectInfo[class].input.required[field][0]. */
-function extractEnum(
-  objectInfo: Record<string, unknown>,
-  className: string,
-  field: string,
-): string[] {
-  const node = objectInfo[className] as
-    | { input?: { required?: Record<string, unknown> } }
-    | undefined;
-  const spec = node?.input?.required?.[field];
-  if (Array.isArray(spec) && Array.isArray(spec[0])) {
-    return (spec[0] as unknown[]).filter((v): v is string => typeof v === 'string');
-  }
-  return [];
-}
+import { describeModels } from '../models/catalog.js';
 
 /** Read all <name>.workflow.json sidecars directly under `dir` (one level) and
  *  under `dir`/<sub>/ for process folders. */
@@ -56,14 +41,7 @@ export function registerIntrospectRoutes(app: FastifyInstance, comfy: ComfyClien
     } catch (err) {
       return reply.code(502).send({ error: `ComfyUI object_info failed: ${(err as Error).message}` });
     }
-    return {
-      checkpoints: extractEnum(info, 'CheckpointLoaderSimple', 'ckpt_name'),
-      loras: extractEnum(info, 'LoraLoader', 'lora_name'),
-      vaes: extractEnum(info, 'VAELoader', 'vae_name'),
-      samplers: extractEnum(info, 'KSampler', 'sampler_name'),
-      schedulers: extractEnum(info, 'KSampler', 'scheduler'),
-      upscale_models: extractEnum(info, 'UpscaleModelLoader', 'model_name'),
-    };
+    return describeModels(info);
   });
 
   // Raw /object_info passthrough (cached) — for authoring workflows.

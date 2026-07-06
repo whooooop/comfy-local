@@ -66,11 +66,14 @@ See `processes/txt2img-sdxl/` (single stage) and `processes/img2img-upscale/` (a
 
 ## Agent layer
 
+All generation goes through a single agent — there are no `/generate`, `/author-process`
+or `/comfy-restart` skills; their playbooks are folded into the operator agent.
+
 - `CLAUDE.md` — operator rules (routing, scope question, match-by-description, never hit
-  `:8000`).
-- `.claude/agents/comfy-operator.md` — the operator subagent.
-- `.claude/skills/generate` — fast path to run a generation.
-- `.claude/skills/author-process` — create a recipe (asks global/local, dry-runs).
+  `:8000`, the shared queue + retries/timeouts/stats).
+- `.claude/agents/comfy-operator.md` — the operator subagent and the only entry point for
+  generation (routing + running + authoring + restart).
+- `scripts/comfy-restart.sh` — last-resort idempotent ComfyUI restart.
 - `.claude/settings.json.example` — rename to `settings.json` to allowlist localhost API
   calls and recipe edits.
 
@@ -80,6 +83,6 @@ See `processes/txt2img-sdxl/` (single stage) and `processes/img2img-upscale/` (a
 processes/<id>/   process.json + *.api.json + *.workflow.json   (global recipes)
 workflows/        shared global workflows (optional)
 outputs/          generated artifacts + .meta.json sidecars
-.runtime/         queue.json, comfy.pid, comfy.log, tmp/<taskId>/
+.runtime/         queue.json, stats.json, comfy.pid, comfy.log, tmp/<taskId>/
 src/              config, paths, logger, bus, comfy/, queue/, process/, http/
 ```
