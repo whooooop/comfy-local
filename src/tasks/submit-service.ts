@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { queue } from '../queue/store.js';
-import type { ResourceType, TaskMeta } from '../queue/types.js';
+import type { ResourceType, TaskMeta, TaskOrigin } from '../queue/types.js';
 import { estimateTask } from '../queue/estimate.js';
 import {
   getPipeline,
@@ -35,18 +35,18 @@ export async function resolveKind(sel: TaskSelector): Promise<TaskResolveOutcome
     if (sel.processId) {
       const target = getGlobalTarget(sel.processId);
       if (!target) return { ok: false, code: 404, error: `unknown process: ${sel.processId}` };
-      return { ok: true, kind: registerTarget(target) };
+      return { ok: true, kind: registerTarget(target), target };
     }
     if (sel.processPath) {
       if (!path.isAbsolute(sel.processPath)) {
         return { ok: false, code: 400, error: 'processPath must be an absolute path' };
       }
       const target = await loadManifestFromPath(sel.processPath, 'local');
-      return { ok: true, kind: registerTarget(target) };
+      return { ok: true, kind: registerTarget(target), target };
     }
     // inline manifest — workflow paths resolve from repoRoot unless absolute.
     const target = loadInlineManifest(sel.manifest, repoRoot);
-    return { ok: true, kind: registerTarget(target) };
+    return { ok: true, kind: registerTarget(target), target };
   } catch (err) {
     if (err instanceof z.ZodError) {
       return { ok: false, code: 400, error: `invalid manifest: ${err.issues.map((i) => i.message).join('; ')}` };
@@ -78,6 +78,19 @@ function deriveResourceFacts(
     }
   }
   return { resourceType, meta };
+}
+
+/** The minimum needed to re-register this pipeline after a restart. Globals are
+ *  rediscovered from `processes/`, so their id suffices; local ones are re-read
+ *  from disk; an inline manifest has nowhere else to live, so it is stored. */
+function originFor(target: ManifestTarget): TaskOrigin {
+  if (target.source === 'global') {
+    return { source: 'global', processId: target.manifest.id };
+  }
+  if (target.source === 'local') {
+    return { source: 'local', processPath: target.manifestPath, processDir: target.processDir };
+  }
+  return { source: 'inline', manifest: target.manifest, processDir: target.processDir };
 }
 
 /** Best-effort human label for the queue view. */
@@ -145,6 +158,7 @@ export async function submitTask(
     meta,
     estimateMs: est.ms,
     estimateSource: est.source,
+    origin: target ? originFor(target) : undefined,
   });
   bus.emit({ type: 'task-queued', taskId: task.id, payload: task });
   runner.notifyEnqueue();

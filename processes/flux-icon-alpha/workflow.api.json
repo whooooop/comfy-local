@@ -1,68 +1,242 @@
 {
-  "10": {
-    "class_type": "UNETLoader",
-    "inputs": { "unet_name": "flux1-dev-fp8.safetensors", "weight_dtype": "fp8_e4m3fn" },
-    "_meta": { "title": "Load Flux UNet" }
+  "1": {
+    "inputs": {
+      "model_name": "flux2-dev-Q4_K_S.gguf",
+      "extra_model_name": "none",
+      "dequant_dtype": "default",
+      "patch_dtype": "default",
+      "patch_on_device": false,
+      "enable_fp16_accumulation": true,
+      "attention_override": "none"
+    },
+    "class_type": "GGUFLoaderKJ",
+    "_meta": {
+      "title": "Load Diffusion Model (FLUX.2 GGUF Q4_K_S)"
+    }
   },
-  "11": {
+  "2": {
+    "inputs": {
+      "lora_name": "Flux_2-Turbo-LoRA_comfyui.safetensors",
+      "strength_model": 1,
+      "model": [
+        "1",
+        0
+      ]
+    },
     "class_type": "LoraLoaderModelOnly",
-    "inputs": { "model": ["10", 0], "lora_name": "Flux_2-Turbo-LoRA_comfyui.safetensors", "strength_model": 1.0 },
-    "_meta": { "title": "Flux Turbo LoRA" }
-  },
-  "12": {
-    "class_type": "DualCLIPLoader",
-    "inputs": { "clip_name1": "clip_l.safetensors", "clip_name2": "t5xxl_fp16.safetensors", "type": "flux", "device": "default" },
-    "_meta": { "title": "Flux DualCLIP" }
-  },
-  "13": {
-    "class_type": "VAELoader",
-    "inputs": { "vae_name": "ae.safetensors" },
-    "_meta": { "title": "Flux VAE" }
-  },
-  "6": {
-    "class_type": "CLIPTextEncode",
-    "inputs": { "text": "a glossy pine cone", "clip": ["12", 0] },
-    "_meta": { "title": "Positive" }
-  },
-  "7": {
-    "class_type": "CLIPTextEncode",
-    "inputs": { "text": "", "clip": ["12", 0] },
-    "_meta": { "title": "Negative" }
-  },
-  "14": {
-    "class_type": "FluxGuidance",
-    "inputs": { "conditioning": ["6", 0], "guidance": 3.5 },
-    "_meta": { "title": "Flux Guidance" }
-  },
-  "5": {
-    "class_type": "EmptySD3LatentImage",
-    "inputs": { "width": 1024, "height": 1024, "batch_size": 1 },
-    "_meta": { "title": "Empty Latent" }
+    "_meta": {
+      "title": "Load LoRA"
+    }
   },
   "3": {
-    "class_type": "KSampler",
     "inputs": {
-      "seed": 0,
-      "steps": 8,
-      "cfg": 1.0,
-      "sampler_name": "euler",
-      "scheduler": "simple",
-      "denoise": 1,
-      "model": ["11", 0],
-      "positive": ["14", 0],
-      "negative": ["7", 0],
-      "latent_image": ["5", 0]
+      "clip_name": "mistral_3_small_flux2_fp8.safetensors",
+      "type": "flux2",
+      "device": "default"
     },
-    "_meta": { "title": "KSampler" }
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
   },
-  "8": {
+  "4": {
+    "inputs": {
+      "vae_name": "full_encoder_small_decoder.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "5": {
+    "inputs": {
+      "text": "a single object, centered",
+      "clip": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive — vehicle reference (edit per object)"
+    }
+  },
+  "6": {
+    "inputs": {
+      "text": "",
+      "clip": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative — vehicle reference"
+    }
+  },
+  "11": {
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {
+      "title": "Empty Flux2 Latent — 1024x1024"
+    }
+  },
+  "12": {
+    "inputs": {
+      "guidance": 3.5,
+      "conditioning": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "FluxGuidance",
+    "_meta": {
+      "title": "FluxGuidance"
+    }
+  },
+  "14": {
+    "inputs": {
+      "noise_seed": 555000111
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise"
+    }
+  },
+  "15": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "16": {
+    "inputs": {
+      "steps": 8,
+      "width": 1024,
+      "height": 1024
+    },
+    "class_type": "Flux2Scheduler",
+    "_meta": {
+      "title": "Flux2Scheduler"
+    }
+  },
+  "17": {
+    "inputs": {
+      "cfg": 1,
+      "model": [
+        "2",
+        0
+      ],
+      "positive": [
+        "12",
+        0
+      ],
+      "negative": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "CFGGuider",
+    "_meta": {
+      "title": "CFGGuider — no ControlNet"
+    }
+  },
+  "18": {
+    "inputs": {
+      "noise": [
+        "14",
+        0
+      ],
+      "guider": [
+        "17",
+        0
+      ],
+      "sampler": [
+        "15",
+        0
+      ],
+      "sigmas": [
+        "16",
+        0
+      ],
+      "latent_image": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "19": {
+    "inputs": {
+      "samples": [
+        "18",
+        0
+      ],
+      "vae": [
+        "4",
+        0
+      ]
+    },
     "class_type": "VAEDecode",
-    "inputs": { "samples": ["3", 0], "vae": ["13", 0] },
-    "_meta": { "title": "VAE Decode" }
+    "_meta": {
+      "title": "VAE Decode"
+    }
   },
-  "9": {
+  "20": {
+    "inputs": {
+      "model": "RMBG-2.0",
+      "sensitivity": 1,
+      "process_res": 1024,
+      "mask_blur": 0,
+      "mask_offset": -1,
+      "invert_output": false,
+      "refine_foreground": true,
+      "background": "Alpha",
+      "background_color": "#ffffff",
+      "image": [
+        "19",
+        0
+      ]
+    },
+    "class_type": "RMBG",
+    "_meta": {
+      "title": "RMBG — model: RMBG-2.0, bg: alpha"
+    }
+  },
+  "23": {
+    "inputs": {
+      "filename_prefix": "station/flux-icon-alpha",
+      "images": [
+        "20",
+        0
+      ]
+    },
     "class_type": "SaveImage",
-    "inputs": { "filename_prefix": "station/flux-icon-alpha", "images": ["8", 0] },
-    "_meta": { "title": "Save Image" }
+    "_meta": {
+      "title": "Save Image — RMBG'd reference"
+    }
+  },
+  "24": {
+    "inputs": {
+      "filename_prefix": "station/flux-icon-alpha_raw",
+      "images": [
+        "19",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image — raw без RMBG (резерв)"
+    }
   }
 }

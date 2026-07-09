@@ -10,4 +10,7 @@ export interface StationMcpDeps {
   keeper: ComfyKeeper;
   comfy: ComfyClient;
   downloads: DownloadManager;
+  /** Absolute base URL a remote client can dial, for artifact download links.
+   *  MCP tools never see the incoming request, so this cannot be derived per-call. */
+  baseUrl: string;
 }

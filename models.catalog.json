@@ -3,10 +3,10 @@
   "checkpoints": {
     "juggernautXL_ragnarokBy.safetensors": {
       "base": "SDXL",
-      "purpose": "Photoreal SDXL checkpoint. AVOID — the user considers its quality poor; prefer Flux (diffusion_models/flux1-dev-fp8) for images.",
+      "purpose": "Photoreal SDXL checkpoint. AVOID — the user considers its quality poor; prefer FLUX.2 (gguf_models/flux2-dev-Q4_K_S.gguf) for images.",
       "tags": ["sdxl", "photoreal", "avoid", "deprecated"],
       "avoid": true,
-      "when": "Only if SDXL is specifically required and no Flux path is available. Otherwise use Flux."
+      "when": "Only if SDXL is specifically required and no Flux path is available. Otherwise use FLUX.2."
     },
     "DreamShaper_8_pruned.safetensors": {
       "base": "SD1.5",
@@ -33,21 +33,31 @@
       "when": "Generating short sound effects or music clips from a prompt."
     }
   },
+  "gguf_models": {
+    "flux2-dev-Q4_K_S.gguf": {
+      "base": "Flux.2-dev",
+      "purpose": "FLUX.2-dev quantised to GGUF Q4_K_S — the DEFAULT image model. Same quality as fp8mixed at ~13x the warm speed (≈19s vs ≈250s per image). Loaded with GGUFLoaderKJ, not UNETLoader.",
+      "tags": ["flux", "flux2", "flux-2", "gguf", "text-to-image", "t2i", "high-quality", "fast", "текст-в-картинку", "preferred", "default"],
+      "vramGb": 16,
+      "preferred": true,
+      "when": "DEFAULT choice for images. Pair with Flux_2-Turbo-LoRA (8 steps), mistral_3_small_flux2_fp8 CLIP (type: flux2) and full_encoder_small_decoder VAE. The flux-icon-alpha process is a working graph to copy."
+    }
+  },
   "diffusion_models": {
     "flux1-dev-fp8.safetensors": {
       "base": "Flux.1-dev",
-      "purpose": "Flux.1-dev text-to-image diffusion model (fp8) — top-tier prompt adherence and quality. The user's preferred image model.",
-      "tags": ["flux", "flux1", "text-to-image", "t2i", "high-quality", "текст-в-картинку", "preferred", "default"],
+      "purpose": "Flux.1-dev text-to-image diffusion model (fp8). Previous generation — superseded by FLUX.2.",
+      "tags": ["flux", "flux1", "text-to-image", "t2i", "legacy", "устаревший"],
       "vramGb": 16,
-      "preferred": true,
-      "when": "DEFAULT choice for images — prefer over SDXL/juggernaut. Needs ae.safetensors VAE + a CLIP/T5 text encoder."
+      "when": "Only when a Flux.1-specific LoRA/ControlNet is required. Otherwise use flux2-dev-Q4_K_S.gguf. Needs ae.safetensors VAE + a CLIP/T5 text encoder."
     },
     "flux2_dev_fp8mixed.safetensors": {
       "base": "Flux.2-dev",
-      "purpose": "Flux.2-dev text-to-image diffusion model (fp8 mixed) — newer Flux generation.",
-      "tags": ["flux", "flux2", "text-to-image", "t2i", "high-quality"],
+      "purpose": "FLUX.2-dev fp8 mixed (~35 GB) — same output as the Q4_K_S GGUF but far slower to load and sample.",
+      "tags": ["flux", "flux2", "text-to-image", "t2i", "high-quality", "slow"],
       "vramGb": 16,
-      "when": "Newer Flux.2 pipeline; pair with the Flux Turbo LoRA for fast sampling."
+      "avoid": true,
+      "when": "Kept as a fallback if the GGUF loader breaks. Prefer flux2-dev-Q4_K_S.gguf."
     },
     "z_image_turbo_bf16.safetensors": {
       "base": "Z-Image-Turbo",

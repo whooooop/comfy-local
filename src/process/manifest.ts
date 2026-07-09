@@ -19,8 +19,10 @@ export type ParamSpec = z.infer<typeof ParamSpecSchema>;
 export const StageSchema = z.object({
   id: z.string().min(1),
   kind: z.literal('comfy-workflow'),
-  /** Workflow filename relative to the process dir (e.g. "workflow.api.json"). */
-  workflow: z.string().min(1),
+  /** Either a workflow filename relative to the process dir (e.g.
+   *  "workflow.api.json"), or an API-format graph inlined as an object — the
+   *  latter is what `run_workflow` submits, having no process dir on disk. */
+  workflow: z.union([z.string().min(1), z.record(z.string(), z.unknown())]),
   /** Optional ref to a previous stage's output buffer: "@stageId". Uploaded to
    *  ComfyUI; "@input" in `patch` is replaced with the uploaded ref. */
   input: z.string().optional(),

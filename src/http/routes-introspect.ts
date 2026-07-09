@@ -6,6 +6,7 @@ import type { ComfyClient } from '../comfy/client.js';
 import { outputsDir, processesDir, workflowsDir, toRepoRelative } from '../paths.js';
 import { logger } from '../logger.js';
 import { describeModels } from '../models/catalog.js';
+import { mimeForPath } from './mime.js';
 
 /** Read all <name>.workflow.json sidecars directly under `dir` (one level) and
  *  under `dir`/<sub>/ for process folders. */
@@ -97,5 +98,32 @@ export function registerIntrospectRoutes(app: FastifyInstance, comfy: ComfyClien
       String((b as { mtime: string }).mtime).localeCompare(String((a as { mtime: string }).mtime)),
     );
     return { outputs };
+  });
+
+  // Fetch an artifact by its path under outputs/. The task-scoped route
+  // (/api/tasks/:id/result) stops working once bootstrapReset prunes the
+  // finished task, but the file outlives the queue — so a client that comes back
+  // after a restart needs this. Here the client DOES name the path, so contain
+  // it to outputsDir or a "../.." would serve the whole disk.
+  app.get<{ Params: { '*': string } }>('/api/outputs/*', async (req, reply) => {
+    const rel = decodeURIComponent(req.params['*'] ?? '');
+    const abs = path.resolve(outputsDir, rel);
+    if (abs !== outputsDir && !abs.startsWith(outputsDir + path.sep)) {
+      return reply.code(403).send({ error: 'path escapes outputs/' });
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(abs);
+    } catch {
+      return reply.code(404).send({ error: `no such output: ${rel}` });
+    }
+    if (!stat.isFile()) return reply.code(404).send({ error: `not a file: ${rel}` });
+
+    const filename = path.basename(abs).replace(/["\\\r\n]/g, '_');
+    const disposition = (req.query as { download?: string }).download ? 'attachment' : 'inline';
+    reply.header('content-type', mimeForPath(abs));
+    reply.header('content-length', stat.size);
+    reply.header('content-disposition', `${disposition}; filename="${filename}"`);
+    return reply.send(fs.createReadStream(abs));
   });
 }

@@ -5,7 +5,7 @@ import { queueFile, runtimeDir } from '../paths.js';
 import { logger } from '../logger.js';
 import { writeJsonAtomic } from './atomic-write.js';
 import { deadlineFromNow } from './estimate.js';
-import type { QueueFile, ResourceType, Task, TaskMeta, TaskStatus } from './types.js';
+import type { QueueFile, ResourceType, Task, TaskMeta, TaskOrigin, TaskStatus } from './types.js';
 import { TERMINAL_STATUSES } from './types.js';
 
 const EMPTY: QueueFile = { version: 1, tasks: [] };
@@ -56,6 +56,7 @@ export interface AddTaskInput {
   meta?: TaskMeta;
   estimateMs?: number;
   estimateSource?: 'stats' | 'default';
+  origin?: TaskOrigin;
 }
 
 export class QueueStore {
@@ -156,6 +157,7 @@ export class QueueStore {
       estimateSource: input.estimateSource,
       input: input.input,
       conflictKey: input.conflictKey,
+      origin: input.origin,
       progress: { phase: 'queued', pct: 0 },
     };
     this.data.tasks.push(task);

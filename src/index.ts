@@ -8,7 +8,8 @@ import { DownloadManager } from './models/download.js';
 import { queue } from './queue/store.js';
 import { stats } from './queue/stats.js';
 import { Runner } from './queue/runner.js';
-import { discoverGlobalProcesses } from './process/registry.js';
+import { TERMINAL_STATUSES, type TaskOrigin } from './queue/types.js';
+import { discoverGlobalProcesses, rehydrateTargets } from './process/registry.js';
 import { buildServer } from './http/server.js';
 import { launchTray } from './tray.js';
 
@@ -94,6 +95,16 @@ async function bootstrap(): Promise<void> {
 
   // Port is ours — now it's safe to bring up the persistent queue and ComfyUI.
   queue.load();
+  // Restore pipelines for tasks that were NOT started from a global recipe,
+  // before bootstrapReset requeues them — otherwise they die on "unknown
+  // pipeline kind" the moment the runner picks them up.
+  const origins = queue
+    .list()
+    .filter((t) => !TERMINAL_STATUSES.has(t.status))
+    .map((t) => t.origin)
+    .filter((o): o is TaskOrigin => o !== undefined);
+  const restored = await rehydrateTargets(origins);
+  if (restored) logger.info({ restored }, 'restored pipelines for in-flight tasks');
   queue.bootstrapReset();
   stats.load();
   await keeper.start();

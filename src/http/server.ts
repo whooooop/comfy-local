@@ -13,6 +13,7 @@ import { registerComfyRoutes } from './routes-comfy.js';
 import { registerWsHub } from './ws.js';
 import { registerDownloadRoutes } from './routes-downloads.js';
 import { registerMcp } from '../mcp/http.js';
+import { resolveBaseUrl } from './base-url.js';
 
 export async function buildServer(deps: {
   keeper: ComfyKeeper;
@@ -47,6 +48,7 @@ export async function buildServer(deps: {
     keeper: deps.keeper,
     comfy: deps.comfy,
     downloads: deps.downloads,
+    baseUrl: resolveBaseUrl(deps.host, deps.port),
   });
 
   return app;

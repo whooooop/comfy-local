@@ -1,3 +1,5 @@
+import type { ProcessManifest } from '../process/manifest.js';
+
 export type TaskStatus =
   | 'queued'
   | 'running'
@@ -5,6 +7,25 @@ export type TaskStatus =
   | 'done'
   | 'error'
   | 'cancelled';
+
+/** How to rebuild the pipeline a task runs on.
+ *
+ *  `kind` alone is not enough: pipelines live in an in-memory registry and on
+ *  boot only GLOBAL processes are rediscovered. A task submitted by
+ *  `processPath` or an inline manifest gets requeued into a kind nobody
+ *  registered, and dies with "unknown pipeline kind". Persisting the origin lets
+ *  the station re-register it before the queue starts draining. */
+export interface TaskOrigin {
+  source: 'global' | 'local' | 'inline';
+  /** global: the manifest id — discovery re-registers it on its own. */
+  processId?: string;
+  /** local: absolute path to process.json, re-read from disk. */
+  processPath?: string;
+  /** inline: the manifest itself (it was validated when first submitted). */
+  manifest?: ProcessManifest;
+  /** Base dir that relative workflow filenames resolve against. */
+  processDir?: string;
+}
 
 /** Resource class a task produces — drives time estimates, timeouts and the
  *  queue summary. Mirrors the manifest `output` enum. */
@@ -62,6 +83,8 @@ export interface Task {
   deadlineAt?: string;
   input: unknown;
   conflictKey?: string;
+  /** How to re-register this task's pipeline after a restart. */
+  origin?: TaskOrigin;
   progress: TaskProgress;
   comfy?: { currentPromptId?: string };
   result?: unknown;

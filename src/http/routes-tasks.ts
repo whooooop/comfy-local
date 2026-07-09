@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { queue } from '../queue/store.js';
@@ -7,6 +9,7 @@ import type { Runner } from '../queue/runner.js';
 import { logger } from '../logger.js';
 import { queueSummary } from '../queue/summary.js';
 import { resolveKind, submitTask } from '../tasks/submit-service.js';
+import { resolveArtifact } from '../tasks/result.js';
 import type { TaskSelector, TaskSubmitOptions, TaskSubmitOutcome } from '../tasks/types.js';
 
 /** Map a service outcome onto a Fastify reply (validate → 200, queued → 202). */
@@ -115,6 +118,27 @@ export function registerTaskRoutes(app: FastifyInstance, runner: Runner): void {
     if (!t) return reply.code(404).send({ error: 'not found' });
     return t;
   });
+
+  // Stream a finished task's artifact. This is how a REMOTE client gets the
+  // bytes: `result.file` is a path on the station's disk and means nothing to
+  // anyone else. Auth is already enforced by the global onRequest hook.
+  app.get<{ Params: { id: string }; Querystring: { download?: string } }>(
+    '/api/tasks/:id/result',
+    async (req, reply) => {
+      const outcome = resolveArtifact(req.params.id);
+      if (!outcome.ok) return reply.code(outcome.code).send({ error: outcome.error });
+
+      const { absPath, bytes, mime } = outcome.artifact;
+      // Quotes and control chars would break the header; the basename is ours,
+      // but templates put user params in filenames, so strip them anyway.
+      const filename = path.basename(absPath).replace(/["\\\r\n]/g, '_');
+      const disposition = req.query.download ? 'attachment' : 'inline';
+      reply.header('content-type', mime);
+      reply.header('content-length', bytes);
+      reply.header('content-disposition', `${disposition}; filename="${filename}"`);
+      return reply.send(fs.createReadStream(absPath));
+    },
+  );
 
   app.post<{ Params: { id: string } }>('/api/tasks/:id/cancel', async (req, reply) => {
     const t = queue.byId(req.params.id);

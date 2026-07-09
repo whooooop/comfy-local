@@ -109,9 +109,12 @@ export async function executeManifest(
       resolved[key] = await uploadRef(token);
     }
 
-    const workflowPath = path.join(processDir, stage.workflow);
+    // A stage's workflow is either a file next to process.json, or an inline
+    // API graph (ad-hoc submissions have no process dir to read from).
+    const isFile = typeof stage.workflow === 'string';
     const buf = await runComfyWorkflow(ctx, {
-      workflowPath,
+      workflowPath: isFile ? path.join(processDir, stage.workflow as string) : undefined,
+      graph: isFile ? undefined : (stage.workflow as ComfyPromptGraph),
       patch: (g: ComfyPromptGraph) => applyPatch(g, resolved),
       phaseLabel: stage.id,
       phaseStartPct,

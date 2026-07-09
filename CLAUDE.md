@@ -24,8 +24,8 @@ claude mcp add --transport http comfy-station http://127.0.0.1:5180/mcp
 ```
 
 Tools: `health`, `queue_status`, `list_processes`, `get_process`, `list_models`,
-`object_info`, `submit_task`, `get_task`, `cancel_task`, `clear_queue`,
-`download_model`, `get_download`.
+`object_info`, `submit_task`, `run_workflow`, `get_task`, `get_result`,
+`cancel_task`, `clear_queue`, `download_model`, `get_download`.
 
 Base URL `http://127.0.0.1:5180`. ComfyUI runs on `:8000` and is owned by the
 keeper — **never** call `:8000` yourself (it bypasses the queue+keeper and the
@@ -36,14 +36,23 @@ station silently drops foreign work).
 1. **Match first.** `list_processes` (+ local `<project>/.comfy/processes/*/process.json`)
    and rank by `description`/`tags`. Confident match → run it.
 2. **Run.** `submit_task { processId | processPath | manifest, params, label }`.
-   Always pass a human `label`. Then `get_task { taskId, waitMs }` until
-   `done`/`error`. On `done`, `result.file` is the artifact under `outputs/`.
+   Always pass a human `label`. It returns a `taskId` immediately.
    The server handles ordering, single-flight (one prompt in ComfyUI at a time),
    ETAs, watchdog timeouts, retries (re-queue to end, up to 3; `taskId` stable),
    and records real durations.
-3. **Nothing fits + repeatable** → load the `comfy-author` skill, author a process,
-   then run it. **One-off** → pass an inline `manifest` to `submit_task`.
-4. **"Что в очереди?"** → `queue_status` (active/queued/recent + ETAs).
+3. **Follow.** `get_task { taskId, waitMs }` until `done`/`error` — it carries
+   live `progress`.
+4. **Collect.** `get_result { taskId }` returns `url`/`bytes`/`mime` and a ready
+   `download` command. **Bytes are never inlined** — base64 would burn thousands
+   of tokens per image; download the `url` yourself with the same `Authorization`
+   header (loopback needs none). **`result.file` is a path on the station host**
+   and means nothing to a remote client — never hand it to one. Prefer the
+   `/api/outputs/...` url: it survives a restart, while `/api/tasks/:id/result`
+   dies when the finished task is pruned.
+5. **Nothing fits + repeatable** → load the `comfy-author` skill, author a process,
+   then run it. **One-off** → `run_workflow { workflow, patch, params, pick, label }`
+   with a raw API-format graph, or pass an inline `manifest` to `submit_task`.
+6. **"Что в очереди?"** → `queue_status` (active/queued/recent + ETAs).
 
 ## Models: guide, don't restrict
 
@@ -54,6 +63,14 @@ what they are. Installed models are **not a limit**: `download_model { url, type
 pulls new ones from HuggingFace/Civitai into `models/<type>/` (poll `get_download`),
 then they appear in `list_models`. Never invent checkpoint/lora/sampler/node
 names — read `list_models` + `object_info` first. Seed random unless the user fixes it.
+
+**Images default to FLUX.2** (`gguf_models/flux2-dev-Q4_K_S.gguf` + Flux2 Turbo
+LoRA, 8 steps, `mistral_3_small_flux2_fp8` CLIP `type: flux2`,
+`full_encoder_small_decoder` VAE). It loads via `GGUFLoaderKJ`, **not**
+`UNETLoader`, and samples through the split
+`RandomNoise → KSamplerSelect → Flux2Scheduler → CFGGuider → SamplerCustomAdvanced`
+chain rather than a single `KSampler`. `processes/flux-icon-alpha/workflow.api.json`
+is the reference graph — copy it. Flux 1 and SDXL are legacy here.
 
 ## The daemon (what it is, how it runs)
 
@@ -78,9 +95,23 @@ names — read `list_models` + `object_info` first. Seed random unless the user 
 - **Native exe:** `npm run build` → `comfy-station.exe` (bun compile). It finds its
   data root from `STATION_REPO_ROOT`, else a package.json above it, else the folder
   the exe sits in — so keep the exe next to `processes/` + `station.config.json`.
-- **Autostart:** `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1`
+- **Autostart:** the tray icon's **Start with Windows** checkbox toggles it; the
+  Scheduled Task `ComfyStation` is the single source of truth. Same thing from a
+  shell: `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1`
   (`-BindHost 0.0.0.0 -Token <secret>` for LAN; `-Uninstall` to remove). Registers
   a per-user logon task that restarts on failure.
+- **Connection info:** tray → **Connection info…** shows the LAN/MCP URLs, the
+  token, a ready-to-paste `claude mcp add` command, and whether anything still
+  blocks a remote client. **Enable remote access** does the whole setup in one
+  click: mint a token, set the bind host, add the inbound firewall rule (UAC
+  prompt, scoped to `LocalSubnet`), and restart the station if needed.
+  Token/host live in the `STATION_TOKEN` / `STATION_HOST` **user env vars** —
+  never in `station.config.json`, which git tracks. The station reads them once
+  at startup, so a process launched from a stale environment (an old shell) will
+  silently bind loopback again; the dialog shows "Listening on" vs "Configured"
+  so that mismatch is visible.
+- **Three ways a remote client fails:** loopback bind → timeout; no token → 503;
+  no firewall rule → timeout. The dialog's `Status` line names which one.
 - If ComfyUI won't come up, check `.runtime/comfy.log` and `.runtime/server.log`.
   The keeper normally recovers it; don't launch ComfyUI by hand.
 

@@ -3,8 +3,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
-import { processesDir } from '../paths.js';
+import { processesDir, repoRoot } from '../paths.js';
 import { logger } from '../logger.js';
+import type { TaskOrigin } from '../queue/types.js';
 import type { ComfyPromptGraph } from '../comfy/client.js';
 import { findUnresolvedPaths } from '../comfy/workflow-patch.js';
 import type { Pipeline } from './types.js';
@@ -62,20 +63,23 @@ function stableStringify(v: unknown): string {
     .join(',')}}`;
 }
 
+/** ComfyUI's /prompt endpoint only accepts API-format graphs (a map of node id →
+ *  node). The UI export is a different shape (`nodes[]` + `links[]`) and fails
+ *  deep inside ComfyUI with an opaque error, so reject it up front. */
+export function assertApiGraph(graph: unknown, label: string): ComfyPromptGraph {
+  if (!graph || typeof graph !== 'object' || Array.isArray(graph)) {
+    throw new Error(`${label} is not an object (API-format graph expected)`);
+  }
+  if ('nodes' in (graph as object) && 'links' in (graph as object)) {
+    throw new Error(`${label} is UI-format — re-export it via "Save (API Format)"`);
+  }
+  return graph as ComfyPromptGraph;
+}
+
 /** Read + parse a workflow graph (cached weakly per-call, no persistence). */
 async function readGraph(absPath: string): Promise<ComfyPromptGraph> {
   const text = await fsp.readFile(absPath, 'utf8');
-  const graph = JSON.parse(text) as unknown;
-  if (!graph || typeof graph !== 'object' || Array.isArray(graph)) {
-    throw new Error(`workflow ${absPath} is not an object (API-format expected)`);
-  }
-  // Reject UI-format (has nodes[]/links[]) — ComfyUI /prompt only takes API-format.
-  if ('nodes' in (graph as object) && 'links' in (graph as object)) {
-    throw new Error(
-      `workflow ${path.basename(absPath)} is UI-format — re-export via "Save (API Format)"`,
-    );
-  }
-  return graph as ComfyPromptGraph;
+  return assertApiGraph(JSON.parse(text) as unknown, `workflow ${path.basename(absPath)}`);
 }
 
 /** Preflight: every stage workflow exists, is API-format, and every patch
@@ -84,15 +88,23 @@ async function readGraph(absPath: string): Promise<ComfyPromptGraph> {
 async function assertWorkflowsAndPaths(target: ManifestTarget): Promise<void> {
   const { manifest, processDir } = target;
   for (const stage of manifest.stages) {
-    const abs = path.join(processDir, stage.workflow);
-    if (!fs.existsSync(abs)) {
-      throw new Error(`stage "${stage.id}": workflow file not found: ${stage.workflow}`);
+    let graph: ComfyPromptGraph;
+    let where: string;
+    if (typeof stage.workflow === 'string') {
+      const abs = path.join(processDir, stage.workflow);
+      if (!fs.existsSync(abs)) {
+        throw new Error(`stage "${stage.id}": workflow file not found: ${stage.workflow}`);
+      }
+      graph = await readGraph(abs);
+      where = stage.workflow;
+    } else {
+      graph = assertApiGraph(stage.workflow, `stage "${stage.id}" workflow`);
+      where = 'inline workflow';
     }
-    const graph = await readGraph(abs);
     const bad = findUnresolvedPaths(graph, stage.patch);
     if (bad.length) {
       throw new Error(
-        `stage "${stage.id}" (${stage.workflow}): patch paths not in workflow: ${bad.join(', ')}`,
+        `stage "${stage.id}" (${where}): patch paths not in workflow: ${bad.join(', ')}`,
       );
     }
   }
@@ -151,6 +163,36 @@ export async function loadManifestFromPath(
 export function loadInlineManifest(raw: unknown, processDir: string): ManifestTarget {
   const manifest = ProcessManifestSchema.parse(raw);
   return { manifest, processDir, source: 'inline' };
+}
+
+/** Re-register the pipelines that persisted tasks need, before the queue starts
+ *  draining. Global origins are skipped — `discoverGlobalProcesses()` already
+ *  put them back. One bad origin must not stop the others from loading. */
+export async function rehydrateTargets(origins: TaskOrigin[]): Promise<number> {
+  let restored = 0;
+  for (const origin of origins) {
+    if (origin.source === 'global') continue;
+    try {
+      if (origin.source === 'local') {
+        if (!origin.processPath) throw new Error('local origin without processPath');
+        registerTarget(await loadManifestFromPath(origin.processPath, 'local'));
+      } else {
+        if (!origin.manifest) throw new Error('inline origin without manifest');
+        registerTarget({
+          manifest: ProcessManifestSchema.parse(origin.manifest),
+          processDir: origin.processDir ?? repoRoot,
+          source: 'inline',
+        });
+      }
+      restored++;
+    } catch (err) {
+      logger.warn(
+        { source: origin.source, processPath: origin.processPath, err: (err as Error).message },
+        'could not restore a task pipeline — that task will fail when requeued',
+      );
+    }
+  }
+  return restored;
 }
 
 const MANIFEST_NAMES = ['process.json', 'process.yaml', 'process.yml'];

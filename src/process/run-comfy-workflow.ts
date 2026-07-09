@@ -11,8 +11,12 @@ import { repoRoot } from '../paths.js';
 import type { PipelineContext } from './types.js';
 
 export interface RunComfyWorkflowParams {
-  /** Absolute path (or repo-relative) to an API-format workflow JSON. */
-  workflowPath: string;
+  /** Absolute path (or repo-relative) to an API-format workflow JSON. Omit when
+   *  passing `graph` directly. */
+  workflowPath?: string;
+  /** An already-loaded API-format graph. Takes precedence over `workflowPath`;
+   *  used by ad-hoc submissions that never touch disk. */
+  graph?: ComfyPromptGraph;
   /** Pure function that returns a patched copy of the graph. */
   patch(graph: ComfyPromptGraph): ComfyPromptGraph;
   /** Phase label for progress reporting (e.g. 'generate', 'upscale'). */
@@ -41,14 +45,21 @@ export async function runComfyWorkflow(
   params: RunComfyWorkflowParams,
 ): Promise<Buffer> {
   ctx.cancel.throwIfCancelled();
-  const absWorkflow = path.isAbsolute(params.workflowPath)
-    ? params.workflowPath
-    : path.join(repoRoot, params.workflowPath);
+  const source = params.workflowPath ?? '<inline workflow>';
   let graphRaw: ComfyPromptGraph;
-  try {
-    graphRaw = JSON.parse(await fs.readFile(absWorkflow, 'utf8')) as ComfyPromptGraph;
-  } catch (err) {
-    throw new Error(`Failed to read workflow ${params.workflowPath}: ${(err as Error).message}`);
+  if (params.graph) {
+    graphRaw = params.graph;
+  } else if (params.workflowPath) {
+    const absWorkflow = path.isAbsolute(params.workflowPath)
+      ? params.workflowPath
+      : path.join(repoRoot, params.workflowPath);
+    try {
+      graphRaw = JSON.parse(await fs.readFile(absWorkflow, 'utf8')) as ComfyPromptGraph;
+    } catch (err) {
+      throw new Error(`Failed to read workflow ${params.workflowPath}: ${(err as Error).message}`);
+    }
+  } else {
+    throw new Error('runComfyWorkflow: neither workflowPath nor graph was given');
   }
   const graph = params.patch(graphRaw);
   const totalNodes = Object.keys(graph).length;
@@ -101,8 +112,8 @@ export async function runComfyWorkflow(
     await new Promise((r) => setTimeout(r, delay));
     delay = Math.min(delay * 2, 3200);
   }
-  if (!history) throw new Error(`Empty history after ${params.workflowPath} (polled 30s)`);
+  if (!history) throw new Error(`Empty history after ${source} (polled 30s)`);
   const out = (params.pickOutput ?? pickFirstImage)(history, graph);
-  if (!out) throw new Error(`No output found in ${params.workflowPath}`);
+  if (!out) throw new Error(`No output found in ${source}`);
   return ctx.comfy.fetchOutput(out);
 }

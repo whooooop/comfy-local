@@ -1,20 +1,25 @@
 {
   "id": "flux-icon-alpha",
-  "title": "Flux icon on transparent background",
-  "description": "Одиночная иконка/предмет на ПРОЗРАЧНОМ фоне (alpha) через Flux (flux1-dev-fp8 + Turbo LoRA), с автоматическим удалением фона (RMBG/INSPYRENET). Для UI-иконок валюты, пикапов, искр, токенов в аниме/cel-shaded стиле. НЕ SDXL. Выдаёт PNG с альфой.",
-  "tags": ["image", "flux", "icon", "иконка", "transparent", "прозрачный фон", "alpha", "альфа", "cutout", "sprite", "спрайт", "пикап", "pickup", "token", "cel-shaded", "anime", "no background"],
+  "title": "Flux 2 icon on transparent background",
+  "description": "Одиночная иконка/предмет/объект на ПРОЗРАЧНОМ фоне (alpha) через FLUX.2 (flux2-dev GGUF Q4_K_S + Flux2 Turbo LoRA, mistral CLIP), с удалением фона нодой RMBG-2.0. Для UI-иконок валюты, пикапов, искр, токенов, пропсов в аниме/cel-shaded/мультяшном стиле. Выдаёт PNG с настоящей альфой. НЕ Flux 1, НЕ SDXL. Тот же сжатый FLUX.2 пайплайн, что в tinywins и apex.",
+  "tags": [
+    "image", "flux", "flux2", "flux-2", "gguf", "turbo-lora",
+    "icon", "иконка", "transparent", "прозрачный фон", "alpha", "альфа", "rmbg",
+    "cutout", "sprite", "спрайт", "пикап", "pickup", "token", "prop", "пропс",
+    "cel-shaded", "anime", "cartoon", "no background", "без фона"
+  ],
   "scope": "global",
   "output": "image",
   "requiresComfy": true,
   "params": {
-    "prompt": { "type": "string", "required": true, "describe": "что нарисовать (один объект по центру)" },
-    "negative": { "type": "string", "default": "photorealistic, realistic, photo, 3d render, octane, unreal engine, pbr, gritty, grunge, dirty, noisy, muddy colors, desaturated, washed out, dull, low contrast, thin sketchy linework, harsh thick black outline, text, words, letters, numbers, watermark, logo, signature, ui frame, hud, blurry, lowres, low quality, jpeg artifacts, cluttered, busy, cropped subject, gear, cog, sprocket" },
+    "prompt": { "type": "string", "required": true, "describe": "что нарисовать (один объект по центру, без фона)" },
+    "negative": { "type": "string", "default": "shadow, cast shadow, contact shadow, ground shadow, ambient occlusion, glow, bloom, gradient background, environment, ground plane, photorealistic, realistic, photo, 3d render, octane, unreal engine, pbr, gritty, grunge, dirty, noisy, muddy colors, desaturated, washed out, dull, low contrast, thin sketchy linework, harsh thick black outline, text, words, letters, numbers, watermark, logo, signature, ui frame, hud, blurry, lowres, low quality, jpeg artifacts, cluttered, busy, cropped subject, multiple objects, sprite sheet, grid layout, multiple views" },
     "seed": { "type": "integer", "default": null, "describe": "null = случайный" },
-    "width": { "type": "integer", "default": 1024, "min": 512, "max": 1536 },
-    "height": { "type": "integer", "default": 1024, "min": 512, "max": 1536 },
-    "steps": { "type": "integer", "default": 8, "min": 4, "max": 40 },
-    "guidance": { "type": "number", "default": 3.5, "min": 1, "max": 10, "describe": "Flux guidance" },
-    "loraStrength": { "type": "number", "default": 1.0, "min": 0, "max": 1.5, "describe": "Flux Turbo LoRA strength" }
+    "width": { "type": "integer", "default": 1024, "min": 512, "max": 2048 },
+    "height": { "type": "integer", "default": 1024, "min": 512, "max": 2048 },
+    "steps": { "type": "integer", "default": 8, "min": 4, "max": 40, "describe": "Turbo LoRA рассчитана на 8" },
+    "guidance": { "type": "number", "default": 3.5, "min": 1, "max": 10, "describe": "FLUX.2 guidance" },
+    "loraStrength": { "type": "number", "default": 1.0, "min": 0, "max": 1.5, "describe": "Flux2 Turbo LoRA strength" }
   },
   "stages": [
     {
@@ -22,16 +27,18 @@
       "kind": "comfy-workflow",
       "workflow": "workflow.api.json",
       "patch": {
-        "6.inputs.text": "{{prompt}}",
-        "7.inputs.text": "{{negative}}",
-        "5.inputs.width": "{{width}}",
-        "5.inputs.height": "{{height}}",
-        "14.inputs.guidance": "{{guidance}}",
-        "11.inputs.strength_model": "{{loraStrength}}",
-        "3.inputs.seed": "{{seed | randomIfNull}}",
-        "3.inputs.steps": "{{steps}}"
+        "5.inputs.text": "{{prompt}}",
+        "6.inputs.text": "{{negative}}",
+        "11.inputs.width": "{{width}}",
+        "11.inputs.height": "{{height}}",
+        "16.inputs.width": "{{width}}",
+        "16.inputs.height": "{{height}}",
+        "16.inputs.steps": "{{steps}}",
+        "12.inputs.guidance": "{{guidance}}",
+        "2.inputs.strength_model": "{{loraStrength}}",
+        "14.inputs.noise_seed": "{{seed | randomIfNull}}"
       },
-      "pick": "first-image"
+      "pick": "by-node:23"
     }
   ],
   "save": {

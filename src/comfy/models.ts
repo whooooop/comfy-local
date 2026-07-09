@@ -1,4 +1,14 @@
-/** Pull an enum list out of /object_info: objectInfo[class].input.required[field][0]. */
+function strings(values: unknown[]): string[] {
+  return values.filter((v): v is string => typeof v === 'string');
+}
+
+/** Pull an enum list out of /object_info for `class.input.required[field]`.
+ *
+ *  ComfyUI has two encodings for the same thing, and both are live:
+ *    legacy — `[[ "a.safetensors", "b.safetensors" ], {...}]`
+ *    newer  — `[ "COMBO", { options: [ "a.gguf", "b.gguf" ] } ]`
+ *  Reading only the legacy shape silently hides whole model families (the GGUF
+ *  loaders use COMBO), which then look "not installed" to an agent. */
 export function extractEnum(
   objectInfo: Record<string, unknown>,
   className: string,
@@ -8,9 +18,10 @@ export function extractEnum(
     | { input?: { required?: Record<string, unknown> } }
     | undefined;
   const spec = node?.input?.required?.[field];
-  if (Array.isArray(spec) && Array.isArray(spec[0])) {
-    return (spec[0] as unknown[]).filter((v): v is string => typeof v === 'string');
-  }
+  if (!Array.isArray(spec)) return [];
+  if (Array.isArray(spec[0])) return strings(spec[0] as unknown[]);
+  const meta = spec[1] as { options?: unknown } | undefined;
+  if (spec[0] === 'COMBO' && Array.isArray(meta?.options)) return strings(meta.options);
   return [];
 }
 
@@ -21,7 +32,10 @@ export function extractEnum(
 export const MODEL_KINDS: { key: string; className: string; field: string; file: boolean }[] = [
   { key: 'checkpoints', className: 'CheckpointLoaderSimple', field: 'ckpt_name', file: true },
   { key: 'diffusion_models', className: 'UNETLoader', field: 'unet_name', file: true },
+  // Quantised UNets live behind their own loader and never appear in unet_name.
+  { key: 'gguf_models', className: 'GGUFLoaderKJ', field: 'model_name', file: true },
   { key: 'loras', className: 'LoraLoader', field: 'lora_name', file: true },
+  { key: 'text_encoders', className: 'CLIPLoader', field: 'clip_name', file: true },
   { key: 'vaes', className: 'VAELoader', field: 'vae_name', file: true },
   { key: 'upscale_models', className: 'UpscaleModelLoader', field: 'model_name', file: true },
   { key: 'samplers', className: 'KSampler', field: 'sampler_name', file: false },
