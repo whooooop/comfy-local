@@ -1,0 +1,47 @@
+{
+  "id": "flux-icon-alpha-cfg",
+  "title": "Flux 2 icon on transparent background (true CFG, working negative)",
+  "description": "Тот же пайплайн, что flux-icon-alpha (FLUX.2 GGUF Q4_K_S + Turbo LoRA + RMBG-2.0, PNG с альфой), но с параметром cfg (true CFG, нода CFGGuider). При cfg > 1 начинает работать негативный промпт — нужно для ассетов совсем без теней (рецепт chocolate_factory: floating object + запреты теней в негативе + cfg 2). Цена: кадр ~2× дольше, чем при cfg 1.",
+  "tags": [
+    "image", "flux", "flux2", "flux-2", "gguf", "turbo-lora",
+    "icon", "иконка", "transparent", "прозрачный фон", "alpha", "альфа", "rmbg",
+    "cutout", "sprite", "спрайт", "prop", "пропс", "cartoon", "no background", "без фона",
+    "cfg", "true cfg", "negative", "негатив", "no shadow", "без теней", "hidden object"
+  ],
+  "scope": "global",
+  "output": "image",
+  "requiresComfy": true,
+  "params": {
+    "prompt": { "type": "string", "required": true, "describe": "что нарисовать (один объект по центру, без фона)" },
+    "negative": { "type": "string", "default": "shadow, cast shadow, contact shadow, ground shadow, ambient occlusion, glow, bloom, gradient background, environment, ground plane, photorealistic, realistic, photo, 3d render, octane, unreal engine, pbr, gritty, grunge, dirty, noisy, muddy colors, desaturated, washed out, dull, low contrast, thin sketchy linework, harsh thick black outline, text, words, letters, numbers, watermark, logo, signature, ui frame, hud, blurry, lowres, low quality, jpeg artifacts, cluttered, busy, cropped subject, multiple objects, sprite sheet, grid layout, multiple views" },
+    "seed": { "type": "integer", "default": null, "describe": "null = случайный" },
+    "width": { "type": "integer", "default": 1024, "min": 512, "max": 2048 },
+    "height": { "type": "integer", "default": 1024, "min": 512, "max": 2048 },
+    "steps": { "type": "integer", "default": 8, "min": 4, "max": 40, "describe": "Turbo LoRA рассчитана на 8" },
+    "guidance": { "type": "number", "default": 3.5, "min": 1, "max": 10, "describe": "FLUX.2 guidance" },
+    "cfg": { "type": "number", "default": 2.0, "min": 1, "max": 8, "describe": "true CFG (CFGGuider); >1 включает негатив, ~2× время кадра" },
+    "loraStrength": { "type": "number", "default": 1.0, "min": 0, "max": 1.5, "describe": "Flux2 Turbo LoRA strength" }
+  },
+  "stages": [
+    {
+      "id": "generate",
+      "kind": "comfy-workflow",
+      "workflow": "workflow.api.json",
+      "patch": {
+        "5.inputs.text": "{{prompt}}",
+        "6.inputs.text": "{{negative}}",
+        "11.inputs.width": "{{width}}",
+        "11.inputs.height": "{{height}}",
+        "16.inputs.width": "{{width}}",
+        "16.inputs.height": "{{height}}",
+        "16.inputs.steps": "{{steps}}",
+        "12.inputs.guidance": "{{guidance}}",
+        "17.inputs.cfg": "{{cfg}}",
+        "2.inputs.strength_model": "{{loraStrength}}",
+        "14.inputs.noise_seed": "{{seed | randomIfNull}}"
+      },
+      "pick": "by-node:23"
+    }
+  ],
+  "save": { "from": "@generate", "dir": "outputs/{{processId}}", "name": "{{processId}}_{{timestamp}}.{{ext}}" }
+}

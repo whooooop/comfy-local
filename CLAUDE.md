@@ -95,6 +95,27 @@ is the reference graph — copy it. Flux 1 and SDXL are legacy here.
 - **Native exe:** `npm run build` → `comfy-station.exe` (bun compile). It finds its
   data root from `STATION_REPO_ROOT`, else a package.json above it, else the folder
   the exe sits in — so keep the exe next to `processes/` + `station.config.json`.
+- **Rebuild the distributable after every change.** What actually runs (tray,
+  autostart task, any remote client) is `comfy-station.exe`, **not** `src/` — an
+  edit is invisible until it is recompiled. So finishing a change to `src/`,
+  `package.json` deps or `scripts/patch-subsystem.mjs` means: stop the station
+  (the running exe holds a file lock on Windows, so the build fails otherwise) →
+  `npm run typecheck && npm run build` → start it again (tray → **Restart
+  station**, or launch `comfy-station.exe` from the repo root). A task is not
+  done while the old exe is still on disk. `npm run dev` reloads sources by
+  itself, but that only covers the dev process — the packaged exe stays stale
+  until rebuilt. Changes to `scripts/tray.ps1` / `station-tray.vbs` /
+  `install-autostart.ps1` need no build, just a tray restart (and re-running
+  `install-autostart.ps1` if the task definition itself changed).
+- **The tray icon is the status readout.** Colour = what the station is doing,
+  the number on it = tasks still to do (running + queued, `9+` above nine), the
+  fill level = the running task's progress. **Green** running · **blue** work
+  waiting, nothing started · **amber** idle, waiting for tasks · **orange**
+  paused (ComfyUI wouldn't come up) · **red** the last task failed (holds ~2 min)
+  · **grey** station unreachable. ComfyUI being down never colours the icon — the
+  keeper shuts it down when idle by design. Hover gives the same in words; the
+  menu adds the active label, ETA and ComfyUI up/down. It polls `/api/queue`
+  every second while a task runs, every 4s otherwise.
 - **Autostart:** the tray icon's **Start with Windows** checkbox toggles it; the
   Scheduled Task `ComfyStation` is the single source of truth. Same thing from a
   shell: `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1`
@@ -125,3 +146,6 @@ is the reference graph — copy it. Flux 1 and SDXL are legacy here.
   **Save (API Format)** re-export.
 - **Match by description** before running or authoring — don't run the wrong recipe
   or author a near-duplicate. Several close candidates → ask.
+- **Ship the build with the change.** Any edit that lands in the exe is unfinished
+  until `npm run build` has been re-run and the station restarted on the fresh
+  binary — see *Build & lifecycle*.

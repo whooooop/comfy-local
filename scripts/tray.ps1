@@ -25,24 +25,162 @@ $TaskName   = 'ComfyStation'
 $Headers    = @{}
 if ($env:STATION_TOKEN) { $Headers['Authorization'] = "Bearer $($env:STATION_TOKEN)" }
 
-function New-DotIcon([System.Drawing.Color]$color) {
-  $bmp = New-Object System.Drawing.Bitmap 16, 16
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-  $g.Clear([System.Drawing.Color]::Transparent)
-  $brush = New-Object System.Drawing.SolidBrush $color
-  $g.FillEllipse($brush, 2, 2, 12, 12)
-  $g.Dispose(); $brush.Dispose()
-  return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+# --- status icon ------------------------------------------------------------
+# The icon IS the status readout - you should be able to read the station off
+# the taskbar without opening anything:
+#   colour = what the station is doing     number = tasks still to do
+#   fill level = progress of the running task
+#
+#   green  running a task            blue   work waiting, nothing started yet
+#   amber  idle, waiting for tasks   orange paused (ComfyUI would not come up)
+#   red    the last task failed      grey   station unreachable
+#
+# Drawn at the shell's small-icon size (DPI-aware) so nothing gets rescaled.
+$script:IconSize = [System.Windows.Forms.SystemInformation]::SmallIconSize.Width
+if ($script:IconSize -lt 16) { $script:IconSize = 16 }
+
+$script:StateStyle = @{
+  busy    = @{ Back = [System.Drawing.Color]::FromArgb(56, 190, 90);   Fore = [System.Drawing.Color]::White }
+  pending = @{ Back = [System.Drawing.Color]::FromArgb(70, 140, 245);  Fore = [System.Drawing.Color]::White }
+  idle    = @{ Back = [System.Drawing.Color]::FromArgb(245, 190, 40);  Fore = [System.Drawing.Color]::FromArgb(50, 38, 0) }
+  warn    = @{ Back = [System.Drawing.Color]::FromArgb(240, 140, 20);  Fore = [System.Drawing.Color]::White }
+  error   = @{ Back = [System.Drawing.Color]::FromArgb(226, 68, 68);   Fore = [System.Drawing.Color]::White }
+  offline = @{ Back = [System.Drawing.Color]::FromArgb(140, 140, 148); Fore = [System.Drawing.Color]::White }
 }
 
-$IconUp   = New-DotIcon ([System.Drawing.Color]::LimeGreen)   # station + comfy up
-$IconWarn = New-DotIcon ([System.Drawing.Color]::Gold)        # station up, comfy down
-$IconDown = New-DotIcon ([System.Drawing.Color]::Red)         # station unreachable
+function New-StatusIcon([string]$state, [string]$badge, [int]$pct) {
+  $style = $script:StateStyle[$state]
+  if (-not $style) { $style = $script:StateStyle['offline'] }
+  $s = $script:IconSize
+
+  $bmp = New-Object System.Drawing.Bitmap $s, $s
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+  $g.Clear([System.Drawing.Color]::Transparent)
+
+  $back = $style.Back
+  $box  = @([float]0.5, [float]0.5, [float]($s - 1), [float]($s - 1))
+
+  if ($pct -ge 0) {
+    # Progress fills the disc from the bottom up. A ring around the rim was the
+    # first try and it swallowed the digit at 16px - a fill never touches it.
+    # Dark enough to read as "not done yet", light enough that the icon is still
+    # obviously green at 0%.
+    $dim = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(
+      [int]($back.R * 0.55), [int]($back.G * 0.55), [int]($back.B * 0.55)))
+    $g.FillEllipse($dim, $box[0], $box[1], $box[2], $box[3])
+    $dim.Dispose()
+
+    $lit = New-Object System.Drawing.SolidBrush $back
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddEllipse($box[0], $box[1], $box[2], $box[3])
+    $g.SetClip($path)
+    # Never a bare sliver: a task at 0% must still look alive.
+    $fill = [float][math]::Max($s * 0.18, $s * $pct / 100.0)
+    $g.FillRectangle($lit, [float]0, [float]($s - $fill), [float]$s, $fill)
+    $g.ResetClip()
+    $path.Dispose(); $lit.Dispose()
+  } else {
+    $disc = New-Object System.Drawing.SolidBrush $back
+    $g.FillEllipse($disc, $box[0], $box[1], $box[2], $box[3])
+    $disc.Dispose()
+  }
+
+  $rim = New-Object System.Drawing.Pen -ArgumentList ([System.Drawing.Color]::FromArgb(70, 0, 0, 0)), ([float]1)
+  $g.DrawEllipse($rim, $box[0], $box[1], $box[2], $box[3])   # holds up on light taskbars
+  $rim.Dispose()
+
+  if ($badge) {
+    $scale = if ($badge.Length -gt 1) { 0.60 } else { 0.78 }
+    $font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', ([float]($s * $scale)),
+      ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
+    $fmt = New-Object System.Drawing.StringFormat
+    $fmt.Alignment = [System.Drawing.StringAlignment]::Center
+    $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $ink = New-Object System.Drawing.SolidBrush $style.Fore
+    # Nudged up: centring the line box leaves digits looking low (descender room).
+    $textBox = New-Object System.Drawing.RectangleF -ArgumentList ([float]0), ([float](-$s * 0.06)), ([float]$s), ([float]$s)
+    $g.DrawString($badge, $font, $ink, $textBox, $fmt)
+    $font.Dispose(); $fmt.Dispose(); $ink.Dispose()
+  }
+
+  $g.Dispose()
+  $icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+  $bmp.Dispose()
+  return $icon
+}
+
+# Redrawing every tick would churn GDI handles and flicker the tray, so each
+# distinct look is drawn once and kept; progress is quantised to 10% to keep the
+# cache down to a few dozen entries.
+$script:IconCache = @{}
+$script:IconKey = ''
+
+function Set-TrayIcon([string]$state, [int]$count, [int]$pct) {
+  $badge = if ($count -gt 9) { '9+' } elseif ($count -gt 0) { "$count" } else { '' }
+  $step = -1
+  if ($pct -ge 0) { $step = [int][math]::Min(100, [math]::Max(0, [math]::Round($pct / 10) * 10)) }
+  $key = "$state|$badge|$step"
+  if ($key -eq $script:IconKey) { return }
+  if (-not $script:IconCache.ContainsKey($key)) { $script:IconCache[$key] = New-StatusIcon $state $badge $step }
+  $ni.Icon = $script:IconCache[$key]
+  $script:IconKey = $key
+}
+
+# NotifyIcon.Text throws past 63 chars, and a throw inside the timer tick would
+# take the whole refresh down.
+function Set-TrayTip([string]$text) {
+  if ($text.Length -gt 63) { $text = $text.Substring(0, 60) + '...' }
+  if ($ni.Text -ne $text) { $ni.Text = $text }
+}
 
 function Invoke-Station($method, $path) {
   try { return Invoke-RestMethod -Method $method -Uri "$Base$path" -Headers $Headers -TimeoutSec 5 }
   catch { return $null }
+}
+
+# --- small formatters used by the status readout ----------------------------
+
+function Format-Span([double]$ms) {
+  if ($ms -le 0) { return '' }
+  $sec = [int][math]::Round($ms / 1000)
+  if ($sec -lt 60) { return "${sec}s" }
+  $min = [int][math]::Floor($sec / 60)
+  if ($min -lt 60) { return "${min}m $($sec % 60)s" }
+  return "$([int][math]::Floor($min / 60))h $($min % 60)m"
+}
+
+function Get-ShortLabel($label) {
+  $t = "$label"
+  if (-not $t) { return 'untitled' }
+  if ($t.Length -gt 34) { return $t.Substring(0, 33) + '...' }
+  return $t
+}
+
+# ConvertFrom-Json hands back a [datetime] on Windows PowerShell and a plain
+# string on PS7 - take either.
+function Get-UtcTime($value) {
+  if (-not $value) { return $null }
+  if ($value -is [datetime]) { return $value.ToUniversalTime() }
+  $parsed = [datetime]::MinValue
+  $styles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor
+            [System.Globalization.DateTimeStyles]::AssumeUniversal
+  if ([datetime]::TryParse([string]$value, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed)) {
+    return $parsed
+  }
+  return $null
+}
+
+# A failure nobody has seen yet: the icon stays red for a couple of minutes after
+# a task gives up, then drops back to idle rather than nagging forever.
+$ErrorHoldSec = 120
+function Test-RecentFailure($recent) {
+  $last = @($recent)[0]
+  if (-not $last -or $last.status -ne 'error') { return $false }
+  $at = Get-UtcTime $last.finishedAt
+  if (-not $at) { return $false }
+  return ((([datetime]::UtcNow) - $at).TotalSeconds -lt $ErrorHoldSec)
 }
 
 function Stop-Station {
@@ -399,12 +537,14 @@ function Show-ConnectionInfo {
 
 # --- tray icon + menu ---
 $ni = New-Object System.Windows.Forms.NotifyIcon
-$ni.Icon = $IconDown
 $ni.Text = 'Comfy Station: starting...'
+Set-TrayIcon 'offline' 0 -1
 $ni.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$miStatus = $menu.Items.Add('Status: ...'); $miStatus.Enabled = $false
+$miStatus = $menu.Items.Add('Status: ...');  $miStatus.Enabled = $false
+$miQueue  = $menu.Items.Add('Queue: ...');   $miQueue.Enabled = $false
+$miComfy  = $menu.Items.Add('ComfyUI: ...'); $miComfy.Enabled = $false
 $menu.Items.Add('-') | Out-Null
 
 $menu.Items.Add('Connection info...').Add_Click({ Show-ConnectionInfo })
@@ -440,28 +580,94 @@ $ni.Add_MouseClick({
   }
 })
 
-# --- poll + refresh ---
-$timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 4000
-$timer.Add_Tick({
-  $h = Invoke-Station GET '/api/health'
-  if (-not $h) {
-    $ni.Icon = $IconDown; $ni.Text = 'Comfy Station: offline'
+# --- poll + refresh ---------------------------------------------------------
+# /api/queue every tick: it carries the active task, its progress and the counts,
+# which is everything the icon shows. /api/health only every few ticks - it pings
+# ComfyUI on each call and all we want from it is up/down for the menu.
+$script:ComfyText = 'ComfyUI: ...'
+$script:HealthSkips = 99
+
+function Update-Tray {
+  $q = Invoke-Station GET '/api/queue'
+  if (-not $q) {
+    Set-TrayIcon 'offline' 0 -1
+    Set-TrayTip 'Comfy Station: offline'
     $miStatus.Text = 'Status: station offline'
+    $miQueue.Text  = 'Queue: -'
+    $miComfy.Text  = 'ComfyUI: -'
+    $script:ComfyText = 'ComfyUI: ...'
+    $script:HealthSkips = 99
+    if ($timer.Interval -ne 4000) { $timer.Interval = 4000 }
     return
   }
-  $q = $h.queue
-  $qn = 0; if ($q) { $qn = [int]$q.queued + [int]$q.running }
-  if ($h.comfy -eq 'up') {
-    $ni.Icon = $IconUp
-    $ni.Text = "Comfy Station: comfy up | q:$qn"
-    $miStatus.Text = "Status: ComfyUI up  |  queue $qn"
-  } else {
-    $ni.Icon = $IconWarn
-    $ni.Text = "Comfy Station: comfy idle | q:$qn"
-    $miStatus.Text = "Status: ComfyUI idle/down  |  queue $qn"
+
+  $running = [int]$q.counts.running
+  $queued  = [int]$q.counts.queued
+  $paused  = [int]$q.counts.paused
+  $pending = $running + $queued + $paused
+  $active  = $q.active
+
+  # ComfyUI being down is normal here - the keeper shuts it down when the queue
+  # goes quiet - so it never colours the icon. What matters is the work.
+  $pct = -1
+  $state = 'idle'
+  if ($active -and $active.status -eq 'running') { $state = 'busy'; $pct = [int]$active.pct }
+  elseif ($active -and $active.status -eq 'paused') { $state = 'warn' }
+  elseif ($pending -gt 0) { $state = 'pending' }
+  elseif (Test-RecentFailure $q.recent) { $state = 'error' }
+
+  switch ($state) {
+    'busy' {
+      $eta = Format-Span ([double]$active.etaRemainingMs)
+      $etaTxt = if ($eta) { " - eta $eta" } else { '' }
+      $miStatus.Text = "Status: running $pct%$etaTxt  |  $(Get-ShortLabel $active.label)"
+      Set-TrayTip "Comfy Station: running $pct%, $pending to do$etaTxt"
+    }
+    'warn' {
+      $miStatus.Text = "Status: paused ($($active.phase))  |  $(Get-ShortLabel $active.label)"
+      Set-TrayTip 'Comfy Station: paused - ComfyUI would not come up'
+    }
+    'pending' {
+      $miStatus.Text = 'Status: starting the next task...'
+      Set-TrayTip "Comfy Station: $pending task(s) waiting"
+    }
+    'error' {
+      $miStatus.Text = "Status: last task FAILED  |  $(Get-ShortLabel (@($q.recent)[0].label))"
+      Set-TrayTip 'Comfy Station: last task failed'
+    }
+    default {
+      $miStatus.Text = 'Status: idle - waiting for tasks'
+      Set-TrayTip 'Comfy Station: idle, waiting for tasks'
+    }
   }
-})
+
+  $queueTxt = "Queue: $running running, $queued queued"
+  if ($paused) { $queueTxt += ", $paused paused" }
+  $totalEta = Format-Span ([double]$q.totalEtaMs)
+  if ($pending -gt 0 -and $totalEta) { $queueTxt += "  |  eta $totalEta" }
+  $miQueue.Text = $queueTxt
+
+  $script:HealthSkips++
+  if ($script:HealthSkips -ge 4) {
+    $script:HealthSkips = 0
+    $h = Invoke-Station GET '/api/health'
+    $script:ComfyText =
+      if (-not $h)                { 'ComfyUI: unknown' }
+      elseif ($h.comfy -eq 'up')  { "ComfyUI: up ($($h.keeper.mode))" }
+      else                        { 'ComfyUI: down (starts on demand)' }
+  }
+  $miComfy.Text = $script:ComfyText
+
+  Set-TrayIcon $state $pending $pct
+
+  # Poll hard only while something is actually moving.
+  $want = if ($state -eq 'busy') { 1000 } else { 4000 }
+  if ($timer.Interval -ne $want) { $timer.Interval = $want }
+}
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 4000
+$timer.Add_Tick({ Update-Tray })
 
 $ctx = New-Object System.Windows.Forms.ApplicationContext
 $miQuit.Add_Click({
@@ -472,5 +678,6 @@ $miQuit.Add_Click({
   $ctx.ExitThread()
 })
 
+Update-Tray   # paint the real state now, not one tick from now
 $timer.Start()
 [System.Windows.Forms.Application]::Run($ctx)
